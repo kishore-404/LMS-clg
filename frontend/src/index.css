@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+@keyframes gridMove {
+  0% { transform: translate(0,0); }
+  100% { transform: translate(40px,40px); }
+}
+
+@keyframes scanMove {
+  0% { left: -100%; opacity: 0; }
+  10% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { left: 100%; opacity: 0; }
+}
+
+.animate-gridMove { animation: gridMove 20s linear infinite; }
+.animate-scanMove { animation: scanMove 8s linear infinite; }
+.animate-pulse { animation: pulse 2s ease-in-out infinite alternate; }
