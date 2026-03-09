@@ -38,14 +38,20 @@ export default function AssessmentManager({ courseId }: { courseId: string }) {
     try {
       const data = await fetchAssessmentsByCourse(courseId);
       setAssessments(data);
-    } catch (e) { console.error(e); } finally { setLoading(false); }
+    } catch (e) { 
+      console.error(e); 
+    } finally { 
+      setLoading(false); 
+    }
   };
 
   const loadSubmissions = async (id: string) => {
     try {
       const data = await fetchSubmissionsByAssessment(id);
       setSubmissions(data);
-    } catch (e) { console.error(e); }
+    } catch (e) { 
+      console.error(e); 
+    }
   };
 
   // --- Handlers ---
@@ -58,9 +64,13 @@ export default function AssessmentManager({ courseId }: { courseId: string }) {
 
   const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    if (!window.confirm("Delete assessment and all marks?")) return;
-    await deleteAssessment(id);
-    setAssessments(assessments.filter(a => a._id !== id));
+    if (!window.confirm("Delete assessment and all marks? This cannot be undone.")) return;
+    try {
+      await deleteAssessment(id);
+      setAssessments(assessments.filter(a => a._id !== id));
+    } catch (error) {
+      console.error("Failed to delete assessment", error);
+    }
   };
 
   // --- Components ---
@@ -140,7 +150,7 @@ export default function AssessmentManager({ courseId }: { courseId: string }) {
 
       {/* === MAIN CONTENT SCROLL AREA === */}
       <div className={cn(
-        "flex-1 w-full max-w-5xl mx-auto p-3 sm:p-6 pb-24 sm:pb-10", // Added bottom padding for mobile nav
+        "flex-1 w-full max-w-5xl mx-auto p-3 sm:p-6 pb-24 sm:pb-10", 
         view === 'DETAILS' ? "h-[calc(100vh-64px)] overflow-hidden flex flex-col" : "overflow-y-auto"
       )}>
         
@@ -155,37 +165,36 @@ export default function AssessmentManager({ courseId }: { courseId: string }) {
               className="space-y-3"
             >
               {assessments.map((item) => (
-  <div
-    key={item._id}
-    onClick={() => handleOpenDetails(item)}
-    className="bg-white border rounded-xl p-4 shadow-sm active:scale-[0.98] transition-transform cursor-pointer relative overflow-hidden"
-  >
-    <div className="flex justify-between items-start">
-      <div className="pr-8">
-        <h3 className="font-bold text-gray-900 leading-tight mb-2">
-          {item.title}
-        </h3>
+                <div
+                  key={item._id}
+                  onClick={() => handleOpenDetails(item)}
+                  className="bg-white border rounded-xl p-4 shadow-sm active:scale-[0.98] transition-transform cursor-pointer relative overflow-hidden"
+                >
+                  <div className="flex justify-between items-start">
+                    <div className="pr-8">
+                      <h3 className="font-bold text-gray-900 leading-tight mb-2">
+                        {item.title}
+                      </h3>
 
-        <div className="flex items-center gap-3 text-xs text-gray-500">
-          <span className="bg-gray-100 px-2 py-1 rounded flex items-center gap-1">
-            <Clock size={12} /> {item.duration_minutes}m
-          </span>
-          <span className="bg-gray-100 px-2 py-1 rounded flex items-center gap-1">
-            <FileText size={12} /> {item.questions.length} Q
-          </span>
-        </div>
-      </div>
+                      <div className="flex items-center gap-3 text-xs text-gray-500">
+                        <span className="bg-gray-100 px-2 py-1 rounded flex items-center gap-1">
+                          <Clock size={12} /> {item.duration_minutes}m
+                        </span>
+                        <span className="bg-gray-100 px-2 py-1 rounded flex items-center gap-1">
+                          <FileText size={12} /> {item.questions?.length || 0} Q
+                        </span>
+                      </div>
+                    </div>
 
-      <button
-        onClick={(e) => handleDelete(e, item._id)}
-        className="absolute top-4 right-4 p-2 text-gray-300 hover:text-red-500 transition-colors z-10"
-      >
-        <Trash2 size={18} />
-      </button>
-    </div>
-  </div>
-))}
-
+                    <button
+                      onClick={(e) => handleDelete(e, item._id)}
+                      className="absolute top-4 right-4 p-2 text-gray-300 hover:text-red-500 transition-colors z-10"
+                    >
+                      <Trash2 size={18} />
+                    </button>
+                  </div>
+                </div>
+              ))}
               
               {assessments.length === 0 && !loading && (
                  <div className="text-center py-12 text-gray-400">No assessments found.</div>
@@ -199,13 +208,12 @@ export default function AssessmentManager({ courseId }: { courseId: string }) {
                initial={{ opacity: 0 }} animate={{ opacity: 1 }} 
                className="flex-1 flex flex-col h-full overflow-hidden bg-white sm:bg-transparent rounded-none sm:rounded-xl shadow-none sm:shadow-sm sm:border"
              >
-                {/* Scrollable Container for Children */}
                 <div className="flex-1 overflow-y-auto custom-scrollbar">
                    {activeTab === 'QUESTIONS' && (
                      <QuestionBuilder 
                        initialData={selectedAssessment} 
                        courseId={courseId} 
-                       onSaveSuccess={() => { loadAssessments(); alert("Saved"); }} 
+                       onSaveSuccess={() => { loadAssessments(); alert("Saved successfully!"); }} 
                      />
                    )}
                    {activeTab === 'RESULTS' && (

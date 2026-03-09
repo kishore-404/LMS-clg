@@ -47,6 +47,15 @@ interface CurrentUser {
 
 // --- CONFIGURATION ---
 const SOCKET_URL = "http://localhost:5000";
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
+
+// --- HELPER ---
+const getAvatarUrl = (path?: string, name?: string) => {
+  if (path) {
+    return path.startsWith("http") ? path : `${API_BASE}${path}`;
+  }
+  return `https://ui-avatars.com/api/?name=${name || "User"}&background=random&color=fff`;
+};
 
 export default function ChatRoom() {
   // State
@@ -329,7 +338,8 @@ export default function ChatRoom() {
                       <div className="w-8 flex-shrink-0 flex flex-col justify-end">
                         {!isSequence ? (
                            <img
-                             src={msg.sender.profile_image || `https://ui-avatars.com/api/?name=${msg.sender.name}&background=random&color=fff`}
+                             // Fixed the source attribute here!
+                             src={getAvatarUrl(msg.sender.profile_image, msg.sender.name)}
                              alt="Avatar"
                              className="w-8 h-8 rounded-full object-cover shadow-sm border border-gray-200"
                            />

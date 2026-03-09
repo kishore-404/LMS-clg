@@ -124,54 +124,67 @@ export default function Announcements() {
     scheduled_at: '',
   });
 
+  // Validation State
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
   // --- HELPER LOGIC ---
 
-// 1. Get current values for UI
+  // 1. Get current values for UI
+  const dateObj = formData.scheduled_at ? new Date(formData.scheduled_at) : new Date();
 
-const dateObj = formData.scheduled_at ? new Date(formData.scheduled_at) : new Date();
+  let currentHour = dateObj.getHours();
+  const currentAmpm = currentHour >= 12 ? 'PM' : 'AM';
+  currentHour = currentHour % 12;
+  currentHour = currentHour ? currentHour : 12; 
 
-let currentHour = dateObj.getHours();
-const currentAmpm = currentHour >= 12 ? 'PM' : 'AM';
-currentHour = currentHour % 12;
-currentHour = currentHour ? currentHour : 12; 
+  // 2. Format Minute & Local Date String
+  const currentMinute = dateObj.getMinutes().toString().padStart(2, '0');
+  const localDateStr = new Date(dateObj.getTime() - (dateObj.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
 
-// 2. Format Minute: Ensure it's always 2 digits for display
-const currentMinute = dateObj.getMinutes().toString().padStart(2, '0');
+  const handleDateUpdate = (val: string) => {
+    const d = new Date(formData.scheduled_at || new Date());
+    const [year, month, day] = val.split('-').map(Number);
+    if (year && month && day) {
+        d.setFullYear(year, month - 1, day);
+        handleInputChange('scheduled_at', d.toISOString());
+    }
+  };
 
-const handleTimeUpdate = (type: 'hour' | 'minute' | 'ampm', val: string) => {
-  const d = new Date(formData.scheduled_at || new Date());
-  let h = d.getHours();
-  let m = d.getMinutes();
-  
-  // Convert current 24h to 12h context
-  let isPm = h >= 12;
-  let h12 = h % 12 || 12;
+  const handleTimeUpdate = (type: 'hour' | 'minute' | 'ampm', val: string) => {
+    const d = new Date(formData.scheduled_at || new Date());
+    let h = d.getHours();
+    let m = d.getMinutes();
+    
+    // Convert current 24h to 12h context
+    let isPm = h >= 12;
+    let h12 = h % 12 || 12;
 
-  if (type === 'hour') {
-    h12 = parseInt(val) || 12; // Default to 12 if NaN
-  } else if (type === 'minute') {
-    // Sanitize manual input
-    let cleanVal = parseInt(val.replace(/\D/g, '')) || 0;
-    if (cleanVal > 59) cleanVal = 59; // Cap at 59
-    if (cleanVal < 0) cleanVal = 0;
-    m = cleanVal;
-  } else if (type === 'ampm') {
-    isPm = val === 'PM';
-  }
+    if (type === 'hour') {
+      h12 = parseInt(val) || 12; // Default to 12 if NaN
+    } else if (type === 'minute') {
+      // Sanitize manual input
+      let cleanVal = parseInt(val.replace(/\D/g, '')) || 0;
+      if (cleanVal > 59) cleanVal = 59; // Cap at 59
+      if (cleanVal < 0) cleanVal = 0;
+      m = cleanVal;
+    } else if (type === 'ampm') {
+      isPm = val === 'PM';
+    }
 
-  // Convert back to 24h for Date Object
-  if (isPm && h12 !== 12) h = h12 + 12;
-  else if (!isPm && h12 === 12) h = 0;
-  else h = h12;
+    // Convert back to 24h for Date Object
+    if (isPm && h12 !== 12) h = h12 + 12;
+    else if (!isPm && h12 === 12) h = 0;
+    else h = h12;
 
-  d.setHours(h);
-  d.setMinutes(m);
-  
-  // Note: We deliberately don't setSeconds/ms to keep it clean
-  d.setSeconds(0);
-  
-  handleInputChange('scheduled_at', d.toISOString());
-};
+    d.setHours(h);
+    d.setMinutes(m);
+    
+    // Note: We deliberately don't setSeconds/ms to keep it clean
+    d.setSeconds(0);
+    
+    handleInputChange('scheduled_at', d.toISOString());
+  };
+
   // --- INITIALIZATION ---
   useEffect(() => {
     loadInitialData();
@@ -201,34 +214,58 @@ const handleTimeUpdate = (type: 'hour' | 'minute' | 'ampm', val: string) => {
 
   // --- LOGIC: FETCH COURSES WHEN BATCH CHANGES ---
   useEffect(() => {
-   // Inside your useEffect for loading courses
-const loadCourses = async () => {
-  if (formData.target_role === 'students' && formData.target_batches.length > 0) {
-    setCoursesLoading(true);
-    try {
-      const batchId = formData.target_batches[0];
-      const courses = await getCoursesByBatch(batchId);
-      
-      // --- ADD THIS LOG ---
-      console.log("API Response for Courses:", courses); 
-      // --------------------
-
-      setAvailableCourses(Array.isArray(courses) ? courses : []);
-    } catch (error) {
-      console.error("Error fetching courses:", error);
-      setAvailableCourses([]);
-    } finally {
-      setCoursesLoading(false);
-    }
-  } else {
-    setAvailableCourses([]);
-  }
-};
+    const loadCourses = async () => {
+      if (formData.target_role === 'students' && formData.target_batches.length > 0) {
+        setCoursesLoading(true);
+        try {
+          const batchId = formData.target_batches[0];
+          const courses = await getCoursesByBatch(batchId);
+          setAvailableCourses(Array.isArray(courses) ? courses : []);
+        } catch (error) {
+          console.error("Error fetching courses:", error);
+          setAvailableCourses([]);
+        } finally {
+          setCoursesLoading(false);
+        }
+      } else {
+        setAvailableCourses([]);
+      }
+    };
     loadCourses();
   }, [formData.target_batches, formData.target_role]);
 
-  // --- HANDLERS ---
+  // --- VALIDATION ---
+  const validateForm = () => {
+    const newErrors: Record<string, string> = {};
 
+    if (!formData.title.trim()) {
+        newErrors.title = 'Headline is required';
+    }
+
+    if (!formData.content.trim()) {
+        newErrors.content = 'Message Body is required';
+    }
+
+    if (formData.target_role === 'students' && formData.target_batches.length === 0) {
+        newErrors.target_batches = 'Please select a Target Batch';
+    }
+
+    if (formData.scheduled_at) {
+        const selectedDate = new Date(formData.scheduled_at);
+        const now = new Date();
+        // Allow a 5-minute buffer so current-time posts aren't immediately blocked
+        now.setMinutes(now.getMinutes() - 5); 
+
+        if (selectedDate < now) {
+            newErrors.scheduled_at = 'Scheduled date and time cannot be in the past';
+        }
+    }
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
+  // --- HANDLERS ---
   const handleInputChange = (field: keyof FormData, value: any) => {
     setFormData(prev => {
       const updated = { ...prev, [field]: value };
@@ -245,11 +282,17 @@ const loadCourses = async () => {
       }
       return updated;
     });
+
+    // Clear error for the field being typed in
+    if (errors[field]) {
+        setErrors(prev => ({ ...prev, [field]: '' }));
+    }
   };
 
- const openModal = (mode: 'add' | 'edit' | 'view', item?: Announcement) => {
+  const openModal = (mode: 'add' | 'edit' | 'view', item?: Announcement) => {
     setModalMode(mode);
     setSelectedItem(item || null);
+    setErrors({}); // Clear any leftover errors
 
     if (mode === 'add') {
       const now = new Date();
@@ -275,14 +318,13 @@ const loadCourses = async () => {
         dateStr = new Date(d.getTime() - (d.getTimezoneOffset() * 60000)).toISOString();
       }
 
-      // 2. POPULATE FORM DATA (This was missing)
+      // 2. POPULATE FORM DATA
       setFormData({
         title: item.title,
         content: item.content,
         target_role: item.target_role,
-       target_batches: item.target_batches?.map((b) => b.id || b._id || '').filter(Boolean) || [],
+        target_batches: item.target_batches?.map((b) => b.id || b._id || '').filter(Boolean) || [],
         target_courses: item.target_courses?.map((c) => c.id || c._id || '').filter(Boolean) || [],
-        
         is_pinned: item.is_pinned,
         scheduled_at: dateStr,
       });
@@ -303,15 +345,9 @@ const loadCourses = async () => {
     setShowModal(true);
   };
 
-const handleSubmit = async () => {
-    if (!formData.title.trim() || !formData.content.trim()) {
-        alert("Please fill in the title and content.");
-        return;
-    }
-
-    if (formData.target_role === 'students' && formData.target_batches.length === 0) {
-        alert("Please select a Target Batch.");
-        return;
+  const handleSubmit = async () => {
+    if (!validateForm()) {
+        return; // Stop submission if validation fails
     }
 
     setActionLoading(true);
@@ -327,12 +363,10 @@ const handleSubmit = async () => {
         const optimisticAnnouncement = {
           ...newAnn,
           created_by: { name: 'You', role: 'admin' }, 
-          // FIXED: Safely check for ID before running .includes()
           target_batches: batches.filter(b => {
              const batchId = b.id || b._id;
              return batchId && payload.target_batches.includes(batchId);
           }),
-          // FIXED: Safely check for Course ID
           target_courses: availableCourses.filter(c => {
              const courseId = c._id || c.id;
              return courseId && payload.target_courses.includes(courseId);
@@ -495,28 +529,30 @@ const handleSubmit = async () => {
       >
         <div className="space-y-6 py-2">
           {modalMode === 'view' && selectedItem ? (
-             <ViewMode announcement={selectedItem}
-             onEdit={() => openModal('edit', selectedItem)}
-    onDelete={() => handleDelete(selectedItem._id)}
-     />
+             <ViewMode 
+                announcement={selectedItem}
+                onEdit={() => openModal('edit', selectedItem)}
+                onDelete={() => handleDelete(selectedItem._id)}
+             />
           ) : (
              <div className="space-y-5">
                {/* 1. Title Input */}
                <div className="space-y-1.5">
-                 <label className="text-sm font-semibold text-gray-700">Headline</label>
+                 <label className="text-sm font-semibold text-gray-700">Headline <span className="text-red-500">*</span></label>
                  <input
                    type="text"
                    value={formData.title}
                    onChange={(e) => handleInputChange('title', e.target.value)}
                    placeholder="e.g. Mid-Term Examination Schedule"
-                   className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[#002147]/10 focus:border-[#002147] transition-all outline-none"
+                   className={`w-full px-4 py-2.5 border rounded-lg transition-all outline-none ${errors.title ? 'bg-red-50/50 border-red-500 ring-1 ring-red-500' : 'bg-gray-50 border-gray-200 focus:ring-2 focus:ring-[#002147]/10 focus:border-[#002147]'}`}
                  />
+                 {errors.title && <p className="text-red-500 text-xs mt-1 ml-1">{errors.title}</p>}
                </div>
 
                {/* 2. Role & Schedule Grid */}
-               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                  <div className="space-y-1.5">
-                   <label className="text-sm font-semibold text-gray-700">Audience</label>
+                   <label className="text-sm font-semibold text-gray-700">Audience <span className="text-red-500">*</span></label>
                    <select
                      value={formData.target_role}
                      onChange={(e) => handleInputChange('target_role', e.target.value)}
@@ -529,173 +565,177 @@ const handleSubmit = async () => {
                  </div>
 
                  <div className="space-y-1.5">
-                   <label className="text-sm font-semibold text-gray-700">Schedule Post</label>
-                   {/* Time Group */}
-<div className="flex rounded-xl shadow-sm bg-gray-50 border border-gray-200 focus-within:ring-2 focus-within:ring-[#002147]/20 focus-within:border-[#002147] transition-all overflow-hidden h-[46px]">
-  
-  {/* Hour (Dropdown) */}
-  <div className="relative w-16 border-r border-gray-200 hover:bg-gray-100 transition-colors">
-    <select
-      value={currentHour}
-      onChange={(e) => handleTimeUpdate('hour', e.target.value)}
-      className="w-full h-full appearance-none bg-transparent text-center text-sm font-medium focus:outline-none cursor-pointer z-10 relative"
-    >
-      {Array.from({ length: 12 }, (_, i) => i + 1).map(h => (
-        <option key={h} value={h}>{h}</option>
-      ))}
-    </select>
-  </div>
+                   <label className="text-sm font-semibold text-gray-700">Schedule Post <span className="text-red-500">*</span></label>
+                   
+                   <div className="flex flex-col sm:flex-row gap-2">
+                     {/* Date Input */}
+                     <input
+                       type="date"
+                       value={localDateStr}
+                       onChange={(e) => handleDateUpdate(e.target.value)}
+                       className={`flex-1 px-3 py-2.5 bg-gray-50 border rounded-xl text-sm transition-all outline-none ${errors.scheduled_at ? 'border-red-500 ring-1 ring-red-500' : 'border-gray-200 focus:ring-2 focus:ring-[#002147]/20 focus:border-[#002147]'}`}
+                     />
 
-  {/* Separator */}
-  <div className="flex items-center justify-center w-4 bg-white text-gray-400 font-bold select-none">:</div>
+                     {/* Time Group */}
+                     <div className={`flex rounded-xl shadow-sm bg-gray-50 border transition-all overflow-hidden h-[46px] ${errors.scheduled_at ? 'border-red-500 ring-1 ring-red-500' : 'border-gray-200 focus-within:ring-2 focus-within:ring-[#002147]/20 focus-within:border-[#002147]'}`}>
+                       
+                       {/* Hour (Dropdown) */}
+                       <div className="relative w-14 sm:w-16 border-r border-gray-200 hover:bg-gray-100 transition-colors">
+                         <select
+                           value={currentHour}
+                           onChange={(e) => handleTimeUpdate('hour', e.target.value)}
+                           className="w-full h-full appearance-none bg-transparent text-center text-sm font-medium focus:outline-none cursor-pointer z-10 relative"
+                         >
+                           {Array.from({ length: 12 }, (_, i) => i + 1).map(h => (
+                             <option key={h} value={h}>{h}</option>
+                           ))}
+                         </select>
+                       </div>
 
-  {/* Minute (Manual Input) */}
-  <div className="relative w-16 border-r border-gray-200 bg-white hover:bg-gray-50 transition-colors">
-    <input
-      type="text"
-      maxLength={2}
-      value={currentMinute}
-      onChange={(e) => handleTimeUpdate('minute', e.target.value)}
-      onBlur={(e) => {
-        
-        if (e.target.value.length === 1) {
-            handleTimeUpdate('minute', e.target.value.padStart(2, '0'));
-        }
-      }}
-      className="w-full h-full bg-transparent text-center text-sm font-medium focus:outline-none p-0 placeholder-gray-300"
-      placeholder="00"
-    />
-  </div>
+                       {/* Separator */}
+                       <div className="flex items-center justify-center w-3 sm:w-4 bg-white text-gray-400 font-bold select-none">:</div>
 
-  {/* AM/PM (Dropdown) */}
-  <div className="relative w-16 bg-gray-100 hover:bg-gray-200 transition-colors">
-    <select
-      value={currentAmpm}
-      onChange={(e) => handleTimeUpdate('ampm', e.target.value)}
-      className="w-full h-full appearance-none bg-transparent text-center text-sm font-bold text-[#002147] focus:outline-none cursor-pointer"
-    >
-      <option value="AM">AM</option>
-      <option value="PM">PM</option>
-    </select>
-  </div>
+                       {/* Minute (Manual Input) */}
+                       <div className="relative w-14 sm:w-16 border-r border-gray-200 bg-white hover:bg-gray-50 transition-colors">
+                         <input
+                           type="text"
+                           maxLength={2}
+                           value={currentMinute}
+                           onChange={(e) => handleTimeUpdate('minute', e.target.value)}
+                           onBlur={(e) => {
+                             if (e.target.value.length === 1) {
+                                 handleTimeUpdate('minute', e.target.value.padStart(2, '0'));
+                             }
+                           }}
+                           className="w-full h-full bg-transparent text-center text-sm font-medium focus:outline-none p-0 placeholder-gray-300"
+                           placeholder="00"
+                         />
+                       </div>
 
-</div>
+                       {/* AM/PM (Dropdown) */}
+                       <div className="relative w-14 sm:w-16 bg-gray-100 hover:bg-gray-200 transition-colors">
+                         <select
+                           value={currentAmpm}
+                           onChange={(e) => handleTimeUpdate('ampm', e.target.value)}
+                           className="w-full h-full appearance-none bg-transparent text-center text-sm font-bold text-[#002147] focus:outline-none cursor-pointer"
+                         >
+                           <option value="AM">AM</option>
+                           <option value="PM">PM</option>
+                         </select>
+                       </div>
+
+                     </div>
+                   </div>
+                   {errors.scheduled_at && <p className="text-red-500 text-xs mt-1 ml-1">{errors.scheduled_at}</p>}
                  </div>
                </div>
 
-               {/* 3. STUDENT FILTER SECTION (FIXED FOR CORRECT ID/YEAR PROPERTIES) */}
+               {/* 3. STUDENT FILTER SECTION */}
                {formData.target_role === 'students' && (
-  <div className="relative group overflow-hidden bg-white rounded-xl border border-gray-200 shadow-sm transition-all duration-300 hover:shadow-md animate-in fade-in slide-in-from-top-4">
-    
- 
+                  <div className={`relative group overflow-hidden bg-white rounded-xl border shadow-sm transition-all duration-300 hover:shadow-md animate-in fade-in slide-in-from-top-4 ${errors.target_batches ? 'border-red-500 ring-1 ring-red-500' : 'border-gray-200'}`}>
+                    <div className="p-5 sm:p-6 space-y-6">
+                      
+                      {/* HEADER SECTION */}
+                      <div className="flex items-start gap-4">
+                        <div className="p-2.5 bg-blue-50 text-blue-700 rounded-lg shrink-0 ring-1 ring-blue-100">
+                          <Filter className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-1">
+                          <h4 className="text-base font-bold text-gray-900 leading-none">
+                            Target Specific Students
+                          </h4>
+                          <p className="text-sm text-gray-500">
+                            Filter by batch first, then optionally narrow down to a specific course.
+                          </p>
+                        </div>
+                      </div>
 
-    <div className="p-5 sm:p-6 space-y-6">
-      
-      {/* HEADER SECTION */}
-      <div className="flex items-start gap-4">
-        <div className="p-2.5 bg-blue-50 text-blue-700 rounded-lg shrink-0 ring-1 ring-blue-100">
-          <Filter className="w-5 h-5" />
-        </div>
-        <div className="space-y-1">
-          <h4 className="text-base font-bold text-gray-900 leading-none">
-            Target Specific Students
-          </h4>
-          <p className="text-sm text-gray-500">
-            Filter by batch first, then optionally narrow down to a specific course.
-          </p>
-        </div>
-      </div>
+                      {/* INPUTS GRID */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                        
+                        {/* 1. BATCH SELECT */}
+                        <div className="space-y-2 group/input">
+                          <label className="text-xs font-bold text-gray-500 uppercase tracking-wider ml-1">
+                            Select Batch <span className="text-red-500">*</span>
+                          </label>
+                          <div className="relative">
+                            <div className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
+                              <Layers className="w-4 h-4" />
+                            </div>
+                            <select
+                              value={formData.target_batches[0] || ''}
+                              onChange={(e) => handleInputChange('target_batches', e.target.value ? [e.target.value] : [])}
+                              className={`w-full appearance-none pl-10 pr-10 py-3 bg-gray-50 border text-gray-900 text-sm rounded-lg focus:bg-white transition-all outline-none cursor-pointer hover:border-gray-300 ${errors.target_batches ? 'border-red-500 focus:ring-2 focus:ring-red-500/20 focus:border-red-500' : 'border-gray-200 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500'}`}
+                            >
+                              <option value="">-- Choose Batch --</option>
+                              {batches.length > 0 ? (
+                                batches.map(b => (
+                                  <option key={b.id} value={b.id}>{b.year}</option>
+                                ))
+                              ) : (
+                                <option value="" disabled>No batches found</option>
+                              )}
+                            </select>
+                            <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
+                              <ChevronRight className="w-4 h-4 rotate-90" />
+                            </div>
+                          </div>
+                          {errors.target_batches && <p className="text-red-500 text-xs mt-1 ml-1">{errors.target_batches}</p>}
+                        </div>
 
-      {/* INPUTS GRID */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        
-        {/* 1. BATCH SELECT */}
-        <div className="space-y-2 group/input">
-          <label className="text-xs font-bold text-gray-500 uppercase tracking-wider ml-1">
-            Select Batch <span className="text-red-500">*</span>
-          </label>
-          <div className="relative">
-            <div className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
-              <Layers className="w-4 h-4" />
-            </div>
-            <select
-              value={formData.target_batches[0] || ''}
-              onChange={(e) => handleInputChange('target_batches', e.target.value ? [e.target.value] : [])}
-              className="w-full appearance-none pl-10 pr-10 py-3 bg-gray-50 border border-gray-200 text-gray-900 text-sm rounded-lg focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:bg-white transition-all outline-none cursor-pointer hover:border-gray-300"
-            >
-              <option value="">-- Choose Batch --</option>
-              {batches.length > 0 ? (
-                batches.map(b => (
-                  <option key={b.id} value={b.id}>{b.year}</option>
-                ))
-              ) : (
-                <option value="" disabled>No batches found</option>
-              )}
-            </select>
-            <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
-              <ChevronRight className="w-4 h-4 rotate-90" />
-            </div>
-          </div>
-        </div>
+                        {/* 2. COURSE SELECT */}
+                        <div className="space-y-2 relative group/input">
+                          <label className="text-xs font-bold text-gray-500 uppercase tracking-wider ml-1 flex justify-between">
+                            <span>Select Course <span className="text-gray-400 font-normal normal-case">(Optional)</span></span>
+                            {coursesLoading && <span className="text-blue-600 animate-pulse text-[10px]">Fetching...</span>}
+                          </label>
+                          
+                          <div className="relative">
+                            <div className={`absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors ${formData.target_batches.length === 0 ? 'text-gray-300' : 'text-gray-400'}`}>
+                              <BookOpen className="w-4 h-4" />
+                            </div>
+                            
+                            <select
+                              value={formData.target_courses[0] || ''}
+                              onChange={(e) => handleInputChange('target_courses', e.target.value ? [e.target.value] : [])}
+                              disabled={formData.target_batches.length === 0 || coursesLoading}
+                              className="w-full appearance-none pl-10 pr-10 py-3 bg-gray-50 border border-gray-200 text-gray-900 text-sm rounded-lg focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:bg-white transition-all outline-none cursor-pointer disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed hover:enabled:border-gray-300"
+                            >
+                              <option value="">All Students in Batch</option>
+                              {availableCourses.map((c, index) => (
+                                <option key={c.id || c._id || index} value={c.id || c._id}>
+                                  {c.name || c.course_name || "Unknown Course"} 
+                                  {(c.code || c.course_code) ? ` (${c.code || c.course_code})` : ""}
+                                </option>
+                              ))}
+                            </select>
 
-        {/* 2. COURSE SELECT */}
-        <div className="space-y-2 relative group/input">
-          <label className="text-xs font-bold text-gray-500 uppercase tracking-wider ml-1 flex justify-between">
-            <span>Select Course <span className="text-gray-400 font-normal normal-case">(Optional)</span></span>
-            {coursesLoading && <span className="text-blue-600 animate-pulse text-[10px]">Fetching...</span>}
-          </label>
-          
-          <div className="relative">
-            <div className={`absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors ${formData.target_batches.length === 0 ? 'text-gray-300' : 'text-gray-400'}`}>
-              <BookOpen className="w-4 h-4" />
-            </div>
-            
-         <select
-  value={formData.target_courses[0] || ''}
-  onChange={(e) => handleInputChange('target_courses', e.target.value ? [e.target.value] : [])}
-  disabled={formData.target_batches.length === 0 || coursesLoading}
-  className="w-full appearance-none pl-10 pr-10 py-3 bg-gray-50 border border-gray-200 text-gray-900 text-sm rounded-lg focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:bg-white transition-all outline-none cursor-pointer disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed hover:enabled:border-gray-300"
->
-  <option value="">All Students in Batch</option>
-  {availableCourses.map((c, index) => (
-    // FIXED: Handle both 'id' (backend) and '_id' (mongo)
-    <option key={c.id || c._id || index} value={c.id || c._id}>
-      
-      {/* FIXED: Check 'name' (backend) OR 'course_name' */}
-      {c.name || c.course_name || "Unknown Course"} 
-      
-      {/* FIXED: Check 'code' (backend) OR 'course_code' */}
-      {(c.code || c.course_code) ? ` (${c.code || c.course_code})` : ""}
-      
-    </option>
-  ))}
-</select>
+                            <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                              {coursesLoading ? (
+                                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                              ) : (
+                                <ChevronRight className={`w-4 h-4 rotate-90 transition-colors ${formData.target_batches.length === 0 ? 'text-gray-300' : 'text-gray-400'}`} />
+                              )}
+                            </div>
+                          </div>
+                        </div>
 
-            <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
-              {coursesLoading ? (
-                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-              ) : (
-                <ChevronRight className={`w-4 h-4 rotate-90 transition-colors ${formData.target_batches.length === 0 ? 'text-gray-300' : 'text-gray-400'}`} />
-              )}
-            </div>
-          </div>
-        </div>
-
-      </div>
-    </div>
-  </div>
-)}
+                      </div>
+                    </div>
+                  </div>
+               )}
 
                {/* 4. Content Textarea */}
                <div className="space-y-1.5">
-                 <label className="text-sm font-semibold text-gray-700">Message Body</label>
+                 <label className="text-sm font-semibold text-gray-700">Message Body <span className="text-red-500">*</span></label>
                  <textarea
                    value={formData.content}
                    onChange={(e) => handleInputChange('content', e.target.value)}
                    rows={6}
                    placeholder="Type your announcement content here..."
-                   className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[#002147]/10 focus:border-[#002147] transition-all outline-none resize-y"
+                   className={`w-full px-4 py-3 border rounded-lg transition-all outline-none resize-y ${errors.content ? 'bg-red-50/50 border-red-500 ring-1 ring-red-500' : 'bg-gray-50 border-gray-200 focus:ring-2 focus:ring-[#002147]/10 focus:border-[#002147]'}`}
                  />
+                 {errors.content && <p className="text-red-500 text-xs mt-1 ml-1">{errors.content}</p>}
                </div>
 
                {/* 5. Footer Actions */}
@@ -754,11 +794,9 @@ const AnnouncementCard = ({ data, onEdit, onDelete, onPin, onView }: {
   const creatorName = data.created_by?.name || "Admin";
   const creatorInitial = creatorName.charAt(0).toUpperCase();
 
-  // FIXED: safely access the batch year without @ts-ignore
   const firstBatch = data.target_batches?.[0];
   const batchYear = firstBatch ? (firstBatch.year || firstBatch.batch_year || "") : "";
 
-  // FIXED: safely access the course name
   const firstCourse = data.target_courses?.[0];
   const courseName = firstCourse ? (firstCourse.name || firstCourse.course_name || "Course") : "";
 

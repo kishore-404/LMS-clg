@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { 
   Plus, Megaphone, Pin, Trash2, Edit, Loader2, 
   Users, Filter,  Search, Lock, Layers, BookOpen, 
-  CheckCircle2,  Clock, Inbox, Send
+  CheckCircle2,  Clock, Inbox, Send, AlertCircle
 } from 'lucide-react';
 import Modal from '../../components/ui/Modal'; 
 import { 
@@ -11,7 +11,6 @@ import {
   updateTeacherAnnouncement, 
   deleteTeacherAnnouncement, 
   togglePinTeacherAnnouncement,
-  // Ensure these are exported from your TeacherApi or shared api file
   getBatches, 
   getCoursesByBatch 
 } from '../../api/TeacherApi'; 
@@ -87,7 +86,7 @@ const getRelativeTime = (dateString: string) => {
   return 'Just now';
 };
 
-// Helper to get current user ID from token (Simple implementation)
+// Helper to get current user ID from token
 const getCurrentUserId = () => {
   try {
     const token = localStorage.getItem('token');
@@ -131,6 +130,8 @@ export default function TeacherAnnouncements() {
     scheduled_at: '',
   });
 
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
   // --- INITIAL DATA ---
   useEffect(() => {
     loadInitialData();
@@ -141,7 +142,7 @@ export default function TeacherAnnouncements() {
     try {
       const [data, batchesData] = await Promise.all([
         getTeacherAnnouncements(),
-        getBatches() // Assuming teacher has access to fetch batch list
+        getBatches() 
       ]);
       setAnnouncements(data);
       setBatches(batchesData);
@@ -155,7 +156,6 @@ export default function TeacherAnnouncements() {
   // --- DYNAMIC COURSE LOADING ---
   useEffect(() => {
     const loadCourses = async () => {
-      // Teachers always target students, so if a batch is selected, fetch courses
       if (formData.target_batches.length > 0) {
         setCoursesLoading(true);
         try {
@@ -177,14 +177,20 @@ export default function TeacherAnnouncements() {
   const handleInputChange = (field: keyof FormData, value: any) => {
     setFormData(prev => {
       const updated = { ...prev, [field]: value };
-      if (field === 'target_batches') updated.target_courses = []; // Reset courses if batch changes
+      if (field === 'target_batches') updated.target_courses = []; 
       return updated;
     });
+    
+    // Clear error when user types
+    if (errors[field]) {
+      setErrors(prev => ({ ...prev, [field]: '' }));
+    }
   };
 
   const openModal = (mode: 'add' | 'edit' | 'view', item?: Announcement) => {
     setModalMode(mode);
     setSelectedItem(item || null);
+    setErrors({}); // Reset errors
 
     if (mode === 'add') {
       const now = new Date();
@@ -214,7 +220,6 @@ export default function TeacherAnnouncements() {
         scheduled_at: dateStr,
       });
       
-      // Pre-load courses for edit
       if (item.target_batches?.[0]) {
          getCoursesByBatch(item.target_batches[0]._id).then(setAvailableCourses);
       }
@@ -222,20 +227,47 @@ export default function TeacherAnnouncements() {
     setShowModal(true);
   };
 
+  // --- VALIDATION ---
+  const validateForm = () => {
+    const newErrors: Record<string, string> = {};
+
+    if (!formData.title.trim()) {
+      newErrors.title = "Headline is required.";
+    }
+
+    if (!formData.content.trim()) {
+      newErrors.content = "Message content is required.";
+    }
+
+    if (!formData.scheduled_at) {
+      newErrors.scheduled_at = "Schedule time is required.";
+    } else {
+      const scheduledTime = new Date(formData.scheduled_at).getTime();
+      const now = new Date().getTime();
+      
+      // Allow a 5-minute grace period for immediate posts
+      if (scheduledTime < now - 5 * 60000) {
+        newErrors.scheduled_at = "Scheduled time cannot be in the past.";
+      }
+    }
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
   const handleSubmit = async () => {
-    if (!formData.title.trim() || !formData.content.trim()) return;
+    if (!validateForm()) return;
 
     setActionLoading(true);
     try {
       const payload = {
         ...formData,
-        target_role: 'students', // Force 'students' for teachers
+        target_role: 'students', 
         scheduled_at: formData.scheduled_at ? new Date(formData.scheduled_at).toISOString() : new Date().toISOString(),
       };
 
       if (modalMode === 'add') {
         const newAnn = await createTeacherAnnouncement(payload);
-        // Optimistic update
         const optimistic = {
            ...newAnn,
            created_by: { _id: currentUserId, name: 'You', role: 'teacher' },
@@ -257,13 +289,13 @@ export default function TeacherAnnouncements() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this announcement?')) return;
+    if (!confirm('Are you sure you want to delete this announcement?')) return;
     try {
       setAnnouncements(prev => prev.filter(a => a._id !== id));
       await deleteTeacherAnnouncement(id);
     } catch (error) {
       loadInitialData();
-      alert("Failed to delete");
+      alert("Failed to delete announcement.");
     }
   };
 
@@ -386,14 +418,24 @@ export default function TeacherAnnouncements() {
           ) : (
              <div className="space-y-5">
                <div className="space-y-1.5">
-                 <label className="text-sm font-semibold text-gray-700">Headline</label>
-                 <input
-                   type="text"
-                   value={formData.title}
-                   onChange={(e) => handleInputChange('title', e.target.value)}
-                   className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[#002147]/10 focus:border-[#002147] transition-all"
-                   placeholder="e.g. Assignment Deadline"
-                 />
+                 <label className="text-sm font-semibold text-gray-700">
+                   Headline <span className="text-red-500">*</span>
+                 </label>
+                 <div className="relative">
+                   <input
+                     type="text"
+                     value={formData.title}
+                     onChange={(e) => handleInputChange('title', e.target.value)}
+                     className={`w-full px-4 py-2.5 bg-gray-50 border rounded-lg transition-all outline-none ${
+                       errors.title 
+                        ? 'border-red-400 focus:ring-2 focus:ring-red-200 focus:border-red-500' 
+                        : 'border-gray-200 focus:ring-2 focus:ring-[#002147]/10 focus:border-[#002147]'
+                     }`}
+                     placeholder="e.g. Assignment Deadline Extended"
+                   />
+                   {errors.title && <AlertCircle className="absolute right-3 top-3 w-4 h-4 text-red-500" />}
+                 </div>
+                 {errors.title && <p className="text-xs text-red-500 mt-1">{errors.title}</p>}
                </div>
 
                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
@@ -404,88 +446,106 @@ export default function TeacherAnnouncements() {
                       <span>Students Only</span>
                    </div>
                  </div>
+                 
                  <div className="space-y-1.5">
-                   <label className="text-sm font-semibold text-gray-700">Schedule</label>
+                   <label className="text-sm font-semibold text-gray-700">
+                     Schedule <span className="text-red-500">*</span>
+                   </label>
                    <input
                      type="datetime-local"
                      value={formData.scheduled_at}
                      onChange={(e) => handleInputChange('scheduled_at', e.target.value)}
-                     className="w-full px-4 py-2.5 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-[#002147]/10 focus:border-[#002147]"
+                     className={`w-full px-4 py-2.5 bg-white border rounded-lg transition-all outline-none ${
+                       errors.scheduled_at 
+                        ? 'border-red-400 focus:ring-2 focus:ring-red-200 focus:border-red-500' 
+                        : 'border-gray-200 focus:ring-2 focus:ring-[#002147]/10 focus:border-[#002147]'
+                     }`}
                    />
+                   {errors.scheduled_at && <p className="text-xs text-red-500 mt-1">{errors.scheduled_at}</p>}
                  </div>
                </div>
 
                {/* BATCH & COURSE SELECTOR */}
                <div className="bg-blue-50/50 rounded-xl p-5 border border-blue-100 space-y-4">
-                  <div className="flex items-start gap-3">
-                    <div className="p-2 bg-blue-100 rounded-lg shrink-0">
-                      <Filter className="w-5 h-5 text-blue-700" />
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-bold text-blue-900">Filter Students</h4>
-                      <p className="text-xs text-blue-600 mt-0.5">Select a batch to enable course selection.</p>
-                    </div>
-                  </div>
+                 <div className="flex items-start gap-3">
+                   <div className="p-2 bg-blue-100 rounded-lg shrink-0">
+                     <Filter className="w-5 h-5 text-blue-700" />
+                   </div>
+                   <div>
+                     <h4 className="text-sm font-bold text-blue-900">Filter Students</h4>
+                     <p className="text-xs text-blue-600 mt-0.5">Select a batch to enable course selection. Leave blank to notify all.</p>
+                   </div>
+                 </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold uppercase tracking-wider text-gray-500">Batch</label>
-                      <select
-                        value={formData.target_batches[0] || ''}
-                        onChange={(e) => handleInputChange('target_batches', e.target.value ? [e.target.value] : [])}
-                        className="w-full px-3 py-2 bg-white border border-blue-200 rounded-lg text-sm focus:border-blue-500 outline-none"
-                      >
-                        <option value="">All Batches</option>
-                        {batches.map(b => (
-                          <option key={b._id} value={b._id}>{b.batch_year}</option>
-                        ))}
-                      </select>
-                    </div>
+                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                   <div className="space-y-1.5">
+                     <label className="text-xs font-semibold uppercase tracking-wider text-gray-500">Batch</label>
+                     <select
+                       value={formData.target_batches[0] || ''}
+                       onChange={(e) => handleInputChange('target_batches', e.target.value ? [e.target.value] : [])}
+                       className="w-full px-3 py-2 bg-white border border-blue-200 rounded-lg text-sm focus:border-blue-500 outline-none"
+                     >
+                       <option value="">All Batches</option>
+                       {batches.map(b => (
+                         <option key={b._id} value={b._id}>{b.batch_year}</option>
+                       ))}
+                     </select>
+                   </div>
 
-                    <div className="space-y-1.5 relative">
-                      <label className="text-xs font-semibold uppercase tracking-wider text-gray-500">Course (Optional)</label>
-                      <select
-                        value={formData.target_courses[0] || ''}
-                        onChange={(e) => handleInputChange('target_courses', e.target.value ? [e.target.value] : [])}
-                        disabled={formData.target_batches.length === 0 || coursesLoading}
-                        className="w-full px-3 py-2 bg-white border border-blue-200 rounded-lg text-sm focus:border-blue-500 outline-none disabled:bg-gray-100 disabled:text-gray-400"
-                      >
-                        <option value="">All Courses in Batch</option>
-                        {availableCourses.map(c => (
-                          <option key={c._id} value={c._id}>{c.course_name}</option>
-                        ))}
-                      </select>
-                      {coursesLoading && <Loader2 className="absolute right-8 top-8 w-4 h-4 animate-spin text-blue-600" />}
-                    </div>
-                  </div>
+                   <div className="space-y-1.5 relative">
+                     <label className="text-xs font-semibold uppercase tracking-wider text-gray-500">Course (Optional)</label>
+                     <select
+                       value={formData.target_courses[0] || ''}
+                       onChange={(e) => handleInputChange('target_courses', e.target.value ? [e.target.value] : [])}
+                       disabled={formData.target_batches.length === 0 || coursesLoading}
+                       className="w-full px-3 py-2 bg-white border border-blue-200 rounded-lg text-sm focus:border-blue-500 outline-none disabled:bg-gray-100 disabled:text-gray-400"
+                     >
+                       <option value="">All Courses in Batch</option>
+                       {availableCourses.map(c => (
+                         <option key={c._id} value={c._id}>{c.course_name}</option>
+                       ))}
+                     </select>
+                     {coursesLoading && <Loader2 className="absolute right-8 top-8 w-4 h-4 animate-spin text-blue-600" />}
+                   </div>
+                 </div>
                </div>
 
                <div className="space-y-1.5">
-                 <label className="text-sm font-semibold text-gray-700">Message</label>
+                 <label className="text-sm font-semibold text-gray-700">
+                   Message <span className="text-red-500">*</span>
+                 </label>
                  <textarea
                    value={formData.content}
                    onChange={(e) => handleInputChange('content', e.target.value)}
                    rows={5}
-                   className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[#002147]/10 focus:border-[#002147] transition-all resize-y"
+                   className={`w-full px-4 py-3 bg-gray-50 border rounded-lg transition-all outline-none resize-y ${
+                     errors.content 
+                      ? 'border-red-400 focus:ring-2 focus:ring-red-200 focus:border-red-500' 
+                      : 'border-gray-200 focus:ring-2 focus:ring-[#002147]/10 focus:border-[#002147]'
+                   }`}
+                   placeholder="Type your message here..."
                  />
+                 {errors.content && <p className="text-xs text-red-500 mt-1">{errors.content}</p>}
                </div>
 
-               <div className="flex items-center justify-between pt-4 border-t border-gray-100">
-                  <label className="flex items-center gap-3 cursor-pointer group">
-                    <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${formData.is_pinned ? 'bg-[#002147] border-[#002147]' : 'bg-white border-gray-300 group-hover:border-[#002147]'}`}>
-                      {formData.is_pinned && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
-                    </div>
-                    <input type="checkbox" className="hidden" checked={formData.is_pinned} onChange={(e) => handleInputChange('is_pinned', e.target.checked)} />
-                    <span className="text-sm text-gray-600 group-hover:text-gray-900">Pin to top</span>
-                  </label>
+               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4 border-t border-gray-100">
+                 <label className="flex items-center gap-3 cursor-pointer group w-fit">
+                   <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${formData.is_pinned ? 'bg-[#002147] border-[#002147]' : 'bg-white border-gray-300 group-hover:border-[#002147]'}`}>
+                     {formData.is_pinned && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
+                   </div>
+                   <input type="checkbox" className="hidden" checked={formData.is_pinned} onChange={(e) => handleInputChange('is_pinned', e.target.checked)} />
+                   <span className="text-sm text-gray-600 group-hover:text-gray-900 font-medium">Pin to top</span>
+                 </label>
 
-                  <div className="flex items-center gap-3">
-                    <button onClick={() => setShowModal(false)} className="px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
-                    <button onClick={handleSubmit} disabled={actionLoading} className="px-6 py-2 text-sm font-medium text-white bg-[#002147] hover:bg-[#003366] rounded-lg flex items-center gap-2 disabled:opacity-70">
-                      {actionLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                      {modalMode === 'add' ? 'Publish' : 'Save'}
-                    </button>
-                  </div>
+                 <div className="flex items-center gap-3 w-full sm:w-auto">
+                   <button onClick={() => setShowModal(false)} className="flex-1 sm:flex-none px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-100 rounded-lg transition-colors">
+                     Cancel
+                   </button>
+                   <button onClick={handleSubmit} disabled={actionLoading} className="flex-1 sm:flex-none px-6 py-2.5 text-sm font-medium text-white bg-[#002147] hover:bg-[#003366] rounded-lg flex justify-center items-center gap-2 transition-colors shadow-sm disabled:opacity-70 disabled:cursor-not-allowed">
+                     {actionLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                     {modalMode === 'add' ? 'Publish' : 'Save Changes'}
+                   </button>
+                 </div>
                </div>
              </div>
           )}
@@ -550,10 +610,10 @@ const AnnouncementCard = ({ data, currentUserId, onEdit, onDelete, onPin, onView
          </div>
 
          {isMine ? (
-            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-               <ActionButton onClick={onPin} icon={Pin} active={data.is_pinned} activeColor="text-amber-600 bg-amber-50" />
-               <ActionButton onClick={onEdit} icon={Edit} />
-               <ActionButton onClick={onDelete} icon={Trash2} hoverColor="hover:text-red-600 hover:bg-red-50" />
+            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity focus-within:opacity-100">
+               <ActionButton onClick={onPin} icon={Pin} active={data.is_pinned} activeColor="text-amber-600 bg-amber-50" title={data.is_pinned ? "Unpin" : "Pin"} />
+               <ActionButton onClick={onEdit} icon={Edit} title="Edit" />
+               <ActionButton onClick={onDelete} icon={Trash2} hoverColor="hover:text-red-600 hover:bg-red-50" title="Delete" />
             </div>
          ) : (
             <div className="flex items-center gap-1 text-gray-400 text-xs px-2 py-1 bg-gray-100 rounded border border-gray-200">
@@ -605,8 +665,12 @@ const StatCard = ({ icon, label, value, bg }: any) => (
   </div>
 );
 
-const ActionButton = ({ onClick, icon: Icon, hoverColor = "hover:bg-gray-100", active, activeColor }: any) => (
-  <button onClick={(e) => { e.stopPropagation(); onClick(); }} className={`p-2 rounded-lg transition-all ${active ? activeColor : `text-gray-400 ${hoverColor}`}`}>
+const ActionButton = ({ onClick, icon: Icon, hoverColor = "hover:bg-gray-100", active, activeColor, title }: any) => (
+  <button 
+    title={title}
+    onClick={(e) => { e.stopPropagation(); onClick(); }} 
+    className={`p-2 rounded-lg transition-all ${active ? activeColor : `text-gray-400 ${hoverColor}`}`}
+  >
     <Icon className="w-4 h-4" />
   </button>
 );

@@ -7,7 +7,8 @@ import {
   Upload, 
   Loader2, 
   Phone, 
-  Mail 
+  Mail,
+  AlertCircle
 } from 'lucide-react';
 import Cropper from 'react-easy-crop';
 import type { Point, Area } from "react-easy-crop";
@@ -16,7 +17,7 @@ import {
   getTeacherProfile, 
   updateTeacherProfile, 
   changeTeacherPassword 
-} from '../../api/TeacherApi'; // Adjust path as needed
+} from '../../api/TeacherApi';
 
 // Helper: Convert Image Source + Crop Data -> Blob (File)
 const getCroppedImgBlob = async (imageSrc: string, pixelCrop: Area): Promise<Blob | null> => {
@@ -56,6 +57,7 @@ export default function Settings() {
   // --- State ---
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [passwordSaving, setPasswordSaving] = useState(false);
   
   const [profile, setProfile] = useState({
     name: '',
@@ -67,6 +69,10 @@ export default function Settings() {
 
   const [passwords, setPasswords] = useState({ current: '', new: '' });
   
+  // Validation State
+  const [profileErrors, setProfileErrors] = useState<Record<string, string>>({});
+  const [passwordErrors, setPasswordErrors] = useState<Record<string, string>>({});
+
   // Image Upload State
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [crop, setCrop] = useState<Point>({ x: 0, y: 0 });
@@ -83,7 +89,6 @@ export default function Settings() {
   const fetchProfile = async () => {
     try {
       setLoading(true);
-      // ✅ CHANGED: Called getTeacherProfile instead of getAdminProfile
       const data = await getTeacherProfile();
       
       if (data.success && data.profile) {
@@ -136,21 +141,76 @@ export default function Settings() {
     }
   };
 
+  // --- Validation ---
+  const validateProfile = () => {
+    const errors: Record<string, string> = {};
+    
+    // 1. Name: Required & No numbers allowed
+    if (!profile.name.trim()) {
+      errors.name = "Full Name is required.";
+    } else if (/\d/.test(profile.name)) {
+      errors.name = "Name cannot contain numbers.";
+    }
+
+    // 2. Email: Required & Valid format
+    if (!profile.email.trim()) {
+      errors.email = "Email is required.";
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email)) {
+      errors.email = "Please enter a valid email address.";
+    }
+
+    // 3. Phone: Exactly 10 digits
+    if (profile.phone && !/^\d{10}$/.test(profile.phone)) {
+      errors.phone = "Phone number must be exactly 10 digits.";
+    }
+
+    // 4. DOB: Cannot be in the future
+    if (profile.date_of_birth) {
+      const selectedDate = new Date(profile.date_of_birth);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0); 
+      
+      if (selectedDate > today) {
+        errors.date_of_birth = "Date of birth cannot be in the future.";
+      }
+    }
+
+    setProfileErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const validatePassword = () => {
+    const errors: Record<string, string> = {};
+
+    if (!passwords.current) {
+      errors.current = "Current password is required.";
+    }
+
+    if (!passwords.new) {
+      errors.new = "New password is required.";
+    } else if (passwords.new.length < 6) {
+      errors.new = "Password must be at least 6 characters long.";
+    }
+
+    setPasswordErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
   const handleProfileUpdate = async () => {
+    if (!validateProfile()) return;
+
     try {
       setSaving(true);
       const formData = new FormData();
-      formData.append('name', profile.name);
-      formData.append('email', profile.email);
-      formData.append('phone_number', profile.phone);
-      formData.append('date_of_birth', profile.date_of_birth);
+      formData.append('name', profile.name.trim());
+      formData.append('email', profile.email.trim());
+      formData.append('phone_number', profile.phone.trim());
+      formData.append('date_of_birth', profile.date_of_birth); 
       
       if (selectedFileBlob) {
-        // 'profile_image' must match the field name expected by multer in backend
         formData.append('profile_image', selectedFileBlob, 'profile.jpg');
       }
 
-      // ✅ CHANGED: Called updateTeacherProfile
       const res = await updateTeacherProfile(formData);
       
       if (res.success) {
@@ -172,18 +232,10 @@ export default function Settings() {
   };
 
   const handlePasswordChange = async () => {
-    if (!passwords.current || !passwords.new) {
-        alert('Please fill in both password fields');
-        return;
-    }
-    if (passwords.new.length < 6) {
-        alert('New password must be at least 6 characters long');
-        return;
-    }
+    if (!validatePassword()) return;
 
     try {
-        setSaving(true);
-        // ✅ CHANGED: Called changeTeacherPassword
+        setPasswordSaving(true);
         const res = await changeTeacherPassword({
             current: passwords.current,
             new: passwords.new
@@ -195,10 +247,25 @@ export default function Settings() {
         }
     } catch (error: any) {
         console.error(error);
-        const msg = error.response?.data?.message || 'Failed to change password';
-        alert(msg);
+        const msg = error.response?.data?.message || 'Failed to change password. Please verify your current password.';
+        setPasswordErrors({ current: msg });
     } finally {
-        setSaving(false);
+        setPasswordSaving(false);
+    }
+  };
+
+  // Helper for inline input clearing
+  const handleProfileChange = (field: keyof typeof profile, value: string) => {
+    setProfile(prev => ({ ...prev, [field]: value }));
+    if (profileErrors[field]) {
+      setProfileErrors(prev => ({ ...prev, [field]: '' }));
+    }
+  };
+
+  const handlePasswordInputChange = (field: keyof typeof passwords, value: string) => {
+    setPasswords(prev => ({ ...prev, [field]: value }));
+    if (passwordErrors[field]) {
+      setPasswordErrors(prev => ({ ...prev, [field]: '' }));
     }
   };
 
@@ -256,22 +323,32 @@ export default function Settings() {
             {/* Form Fields */}
             <div className="space-y-4">
                 <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Full Name <span className="text-red-500">*</span>
+                    </label>
                     <input
                         type="text"
                         value={profile.name}
-                        onChange={(e) => setProfile({ ...profile, name: e.target.value })}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#137ec2]"
+                        onChange={(e) => handleProfileChange('name', e.target.value)}
+                        className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
+                          profileErrors.name ? 'border-red-400 focus:ring-red-200 focus:border-red-500 bg-red-50/50' : 'border-gray-300 focus:ring-[#137ec2]'
+                        }`}
                     />
+                    {profileErrors.name && <p className="text-xs text-red-500 mt-1">{profileErrors.name}</p>}
                 </div>
                 <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Email <span className="text-red-500">*</span>
+                    </label>
                     <input
                         type="email"
                         value={profile.email}
-                        onChange={(e) => setProfile({ ...profile, email: e.target.value })}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#137ec2]"
+                        onChange={(e) => handleProfileChange('email', e.target.value)}
+                        className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
+                          profileErrors.email ? 'border-red-400 focus:ring-red-200 focus:border-red-500 bg-red-50/50' : 'border-gray-300 focus:ring-[#137ec2]'
+                        }`}
                     />
+                    {profileErrors.email && <p className="text-xs text-red-500 mt-1">{profileErrors.email}</p>}
                 </div>
                 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -280,18 +357,25 @@ export default function Settings() {
                         <input
                             type="tel"
                             value={profile.phone}
-                            onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
-                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#137ec2]"
+                            onChange={(e) => handleProfileChange('phone', e.target.value)}
+                            placeholder="1234567890"
+                            className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
+                              profileErrors.phone ? 'border-red-400 focus:ring-red-200 focus:border-red-500 bg-red-50/50' : 'border-gray-300 focus:ring-[#137ec2]'
+                            }`}
                         />
+                        {profileErrors.phone && <p className="text-xs text-red-500 mt-1">{profileErrors.phone}</p>}
                     </div>
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Date of Birth</label>
                         <input
                             type="date"
                             value={profile.date_of_birth}
-                            onChange={(e) => setProfile({ ...profile, date_of_birth: e.target.value })}
-                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#137ec2]"
+                            onChange={(e) => handleProfileChange('date_of_birth', e.target.value)}
+                            className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
+                              profileErrors.date_of_birth ? 'border-red-400 focus:ring-red-200 focus:border-red-500 bg-red-50/50' : 'border-gray-300 focus:ring-[#137ec2]'
+                            }`}
                         />
+                        {profileErrors.date_of_birth && <p className="text-xs text-red-500 mt-1">{profileErrors.date_of_birth}</p>}
                     </div>
                 </div>
                 
@@ -323,27 +407,38 @@ export default function Settings() {
                 <div className="space-y-4">
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Current Password</label>
-                        <input
-                            type="password"
-                            value={passwords.current}
-                            onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
-                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#137ec2]"
-                        />
+                        <div className="relative">
+                           <input
+                               type="password"
+                               value={passwords.current}
+                               onChange={(e) => handlePasswordInputChange('current', e.target.value)}
+                               className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
+                                 passwordErrors.current ? 'border-red-400 focus:ring-red-200 focus:border-red-500 bg-red-50/50' : 'border-gray-300 focus:ring-[#137ec2]'
+                               }`}
+                           />
+                           {passwordErrors.current && <AlertCircle className="w-4 h-4 text-red-500 absolute right-3 top-2.5" />}
+                        </div>
+                        {passwordErrors.current && <p className="text-xs text-red-500 mt-1">{passwordErrors.current}</p>}
                     </div>
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">New Password</label>
                         <input
                             type="password"
                             value={passwords.new}
-                            onChange={(e) => setPasswords({ ...passwords, new: e.target.value })}
-                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#137ec2]"
+                            onChange={(e) => handlePasswordInputChange('new', e.target.value)}
+                            className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
+                              passwordErrors.new ? 'border-red-400 focus:ring-red-200 focus:border-red-500 bg-red-50/50' : 'border-gray-300 focus:ring-[#137ec2]'
+                            }`}
                         />
+                        {passwordErrors.new && <p className="text-xs text-red-500 mt-1">{passwordErrors.new}</p>}
                     </div>
                     <button 
                         onClick={handlePasswordChange}
-                        className="w-full bg-[#137ec2] text-white px-4 py-2 rounded-lg hover:bg-[#1068a0] transition-colors font-medium"
+                        disabled={passwordSaving}
+                        className="w-full bg-[#137ec2] text-white px-4 py-2 rounded-lg hover:bg-[#1068a0] transition-colors font-medium flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                        Change Password
+                        {passwordSaving && <Loader2 className="w-4 h-4 animate-spin" /> }
+                        {passwordSaving ? 'Updating...' : 'Change Password'}
                     </button>
                 </div>
             </div>

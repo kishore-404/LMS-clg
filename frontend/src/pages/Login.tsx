@@ -161,18 +161,7 @@ useEffect(() => {
             Log In
           </button>
 
-          <div className="text-center mt-4 text-gray-600 text-sm">
-            OR
-          </div>
-
-          <button
-            type="button"
-            onClick={handleGoogleLogin}
-            className="w-full flex items-center justify-center gap-2 border border-gray-300 rounded py-2 mt-2 hover:bg-gray-100 transition"
-          >
-            <FcGoogle size={24} />
-            Log in with Google
-          </button>
+         
         </form>
       </div>
 <div className="mt-4 w-full bg-[#d9edf7] m-4 text-[#002754] text-xs md:text-md font-bold  py-2 rounded px-4">

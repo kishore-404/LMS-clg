@@ -7,7 +7,8 @@ import {
   Phone, 
   Mail, 
   Lock,
-  BadgeInfo
+  BadgeInfo,
+  AlertCircle
 } from 'lucide-react';
 // Import the new Student API functions
 import { 
@@ -26,12 +27,15 @@ export default function StudentSettings() {
     name: '',
     email: '',
     phone: '',
-    roll_no: '', // Added roll number for students
+    roll_no: '', 
     date_of_birth: '', 
     avatarUrl: '', 
   });
 
   const [passwords, setPasswords] = useState({ current: '', new: '' });
+  
+  // Validation State for Passwords
+  const [passwordErrors, setPasswordErrors] = useState<Record<string, string>>({});
 
   // --- Load Profile on Mount ---
   useEffect(() => {
@@ -44,17 +48,16 @@ export default function StudentSettings() {
       const data = await getStudentProfile();
       
       if (data.success && data.profile) {
-        // Format Date for Input (YYYY-MM-DD)
-       const dob = data.profile.date_of_birth
-  ? (() => {
-      const d = new Date(data.profile.date_of_birth);
-      const day = String(d.getDate()).padStart(2, '0');
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const year = d.getFullYear();
-      return `${day}-${month}-${year}`;
-    })()
-  : '';
-
+        // Format Date for Display (DD-MM-YYYY)
+        const dob = data.profile.date_of_birth
+          ? (() => {
+              const d = new Date(data.profile.date_of_birth);
+              const day = String(d.getDate()).padStart(2, '0');
+              const month = String(d.getMonth() + 1).padStart(2, '0');
+              const year = d.getFullYear();
+              return `${day}-${month}-${year}`;
+            })()
+          : '';
 
         setProfile({
           name: data.profile.name || '',
@@ -74,17 +77,35 @@ export default function StudentSettings() {
     }
   };
 
+  // --- Validation ---
+  const validatePassword = () => {
+    const errors: Record<string, string> = {};
+
+    if (!passwords.current) {
+      errors.current = "Current password is required.";
+    }
+
+    if (!passwords.new) {
+      errors.new = "New password is required.";
+    } else if (passwords.new.length < 6) {
+      errors.new = "Password must be at least 6 characters long.";
+    }
+
+    setPasswordErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
   // --- Handlers ---
+  const handlePasswordInputChange = (field: keyof typeof passwords, value: string) => {
+    setPasswords(prev => ({ ...prev, [field]: value }));
+    // Clear error for the specific field when typing
+    if (passwordErrors[field]) {
+      setPasswordErrors(prev => ({ ...prev, [field]: '' }));
+    }
+  };
 
   const handlePasswordChange = async () => {
-    if (!passwords.current || !passwords.new) {
-        alert('Please fill in both password fields');
-        return;
-    }
-    if (passwords.new.length < 6) {
-        alert('New password must be at least 6 characters long');
-        return;
-    }
+    if (!validatePassword()) return;
 
     try {
         setSaving(true);
@@ -99,8 +120,8 @@ export default function StudentSettings() {
         }
     } catch (error: any) {
         console.error(error);
-        const msg = error.response?.data?.message || 'Failed to change password';
-        alert(msg);
+        const msg = error.response?.data?.message || 'Failed to change password. Please verify your current password.';
+        setPasswordErrors({ current: msg });
     } finally {
         setSaving(false);
     }
@@ -142,7 +163,6 @@ export default function StudentSettings() {
                         )}
                     </div>
                 </div>
-                
             </div>
 
             {/* Read-Only Fields */}
@@ -211,10 +231,14 @@ export default function StudentSettings() {
                                 type="password"
                                 placeholder="Enter current password"
                                 value={passwords.current}
-                                onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
-                                className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#137ec2] transition-shadow"
+                                onChange={(e) => handlePasswordInputChange('current', e.target.value)}
+                                className={`w-full pl-10 pr-3 py-2 border rounded-lg focus:outline-none focus:ring-2 transition-shadow ${
+                                  passwordErrors.current ? 'border-red-400 focus:ring-red-200 focus:border-red-500 bg-red-50/50' : 'border-gray-300 focus:ring-[#137ec2]'
+                                }`}
                             />
+                            {passwordErrors.current && <AlertCircle className="absolute right-3 top-2.5 w-4 h-4 text-red-500" />}
                         </div>
+                        {passwordErrors.current && <p className="text-xs text-red-500 mt-1">{passwordErrors.current}</p>}
                     </div>
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">New Password</label>
@@ -224,16 +248,22 @@ export default function StudentSettings() {
                                 type="password"
                                 placeholder="Enter new password"
                                 value={passwords.new}
-                                onChange={(e) => setPasswords({ ...passwords, new: e.target.value })}
-                                className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#137ec2] transition-shadow"
+                                onChange={(e) => handlePasswordInputChange('new', e.target.value)}
+                                className={`w-full pl-10 pr-3 py-2 border rounded-lg focus:outline-none focus:ring-2 transition-shadow ${
+                                  passwordErrors.new ? 'border-red-400 focus:ring-red-200 focus:border-red-500 bg-red-50/50' : 'border-gray-300 focus:ring-[#137ec2]'
+                                }`}
                             />
                         </div>
-                        <p className="text-xs text-gray-500 mt-1">Must be at least 6 characters long.</p>
+                        {passwordErrors.new ? (
+                            <p className="text-xs text-red-500 mt-1">{passwordErrors.new}</p>
+                        ) : (
+                            <p className="text-xs text-gray-500 mt-1">Must be at least 6 characters long.</p>
+                        )}
                     </div>
                     <button 
                         onClick={handlePasswordChange}
                         disabled={saving}
-                        className="w-full bg-[#137ec2] text-white px-4 py-2.5 rounded-lg hover:bg-[#1068a0] transition-all font-medium flex items-center justify-center gap-2 shadow-sm disabled:opacity-70 disabled:cursor-not-allowed"
+                        className="w-full bg-[#137ec2] text-white px-4 py-2.5 rounded-lg hover:bg-[#1068a0] transition-all font-medium flex items-center justify-center gap-2 shadow-sm disabled:opacity-70 disabled:cursor-not-allowed mt-2"
                     >
                         {saving ? (
                             <Loader2 className="w-4 h-4 animate-spin" />

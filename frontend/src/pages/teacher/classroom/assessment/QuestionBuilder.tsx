@@ -1,7 +1,7 @@
-import  { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { 
   Plus, Trash2, Save, AlertCircle, 
-  AlignLeft, CheckSquare, Type, Clock, FileText, X, Settings
+  AlignLeft, CheckSquare, Type, Clock, FileText, X, Settings, CalendarClock
 } from 'lucide-react';
 import { createAssessment, updateAssessment } from '../../../../api/TeacherApi';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -37,23 +37,36 @@ export default function QuestionBuilder({ initialData, courseId, onSaveSuccess }
   // Form State
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [duration, setDuration] = useState<number>(30);
+  const [duration, setDuration] = useState<number | ''>(30);
+  const [dueDate, setDueDate] = useState<string>('');
   const [questions, setQuestions] = useState<Question[]>([
     { question_text: '', question_type: 'MCQ', marks: 1, options: ['', ''], correct_answer: '' }
   ]);
 
+  // Validation State
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
   // --- Initialize Data (Edit Mode) ---
   useEffect(() => {
     if (initialData) {
-      setTitle(initialData.title);
+      setTitle(initialData.title || '');
       setDescription(initialData.description || '');
-      setDuration(initialData.duration_minutes);
+      setDuration(initialData.duration_minutes || '');
       
-      const formattedQuestions = initialData.questions.map((q: any) => ({
-        ...q,
-        options: q.options && q.options.length > 0 ? q.options : ['', '']
-      }));
-      setQuestions(formattedQuestions);
+      if (initialData.dueDate) {
+        // Convert ISO string to format required by datetime-local input (YYYY-MM-DDTHH:mm)
+        const date = new Date(initialData.dueDate);
+        date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+        setDueDate(date.toISOString().slice(0, 16));
+      }
+      
+      if (initialData.questions && initialData.questions.length > 0) {
+        const formattedQuestions = initialData.questions.map((q: any) => ({
+          ...q,
+          options: q.options && q.options.length > 0 ? q.options : ['', '']
+        }));
+        setQuestions(formattedQuestions);
+      }
     }
   }, [initialData]);
 
@@ -73,6 +86,13 @@ export default function QuestionBuilder({ initialData, courseId, onSaveSuccess }
   const updateQuestion = (index: number, field: keyof Question, value: any) => {
     const updated = [...questions];
     updated[index] = { ...updated[index], [field]: value };
+    
+    // Clear errors when user types
+    if (errors[`q_${index}`]) {
+      const newErrors = { ...errors };
+      delete newErrors[`q_${index}`];
+      setErrors(newErrors);
+    }
     
     if (field === 'question_type') {
       if (value === 'MCQ') {
@@ -101,21 +121,90 @@ export default function QuestionBuilder({ initialData, courseId, onSaveSuccess }
 
   const removeOption = (qIndex: number, optIndex: number) => {
     const updated = [...questions];
+    // If we remove the correct answer, reset it
+    if (updated[qIndex].correct_answer === updated[qIndex].options[optIndex]) {
+      updated[qIndex].correct_answer = '';
+    }
     updated[qIndex].options.splice(optIndex, 1);
     setQuestions(updated);
   };
 
+  // --- Validation Logic ---
+  const validateForm = (): boolean => {
+    const newErrors: Record<string, string> = {};
+
+    // 1. Meta Data Validation
+    if (!title.trim()) newErrors.title = "Assessment title is required.";
+    if (duration === '' || Number(duration) <= 0) newErrors.duration = "Valid duration is required.";
+    
+    if (!dueDate) {
+      newErrors.dueDate = "Due date and time are required.";
+    } else {
+      const selectedDate = new Date(dueDate);
+      const currentDate = new Date();
+      if (selectedDate <= currentDate) {
+        newErrors.dueDate = "Due date must be set in the future.";
+      }
+    }
+
+    // 2. Questions Validation
+    questions.forEach((q, idx) => {
+      let qError = '';
+      
+      if (!q.question_text.trim()) {
+        qError = "Question text cannot be empty.";
+      } else if (q.marks <= 0) {
+        qError = "Marks must be greater than 0.";
+      } else if (q.question_type === 'MCQ') {
+        if (q.options.length < 2) {
+          qError = "MCQ must have at least 2 options.";
+        } else if (q.options.some(opt => !opt.trim())) {
+          qError = "All MCQ options must contain text.";
+        } else if (!q.correct_answer) {
+          qError = "A correct answer must be selected for this MCQ.";
+        }
+      } else if (q.question_type === 'FILL_IN_BLANKS' && !q.correct_answer.trim()) {
+        qError = "Please provide the correct answer key for auto-grading.";
+      }
+
+      if (qError) {
+        newErrors[`q_${idx}`] = qError;
+      }
+    });
+
+    setErrors(newErrors);
+
+    // If there are question errors, auto-expand the first invalid question
+    const firstInvalidQIndex = questions.findIndex((_, idx) => newErrors[`q_${idx}`]);
+    if (firstInvalidQIndex !== -1) {
+      setActiveQuestionIndex(firstInvalidQIndex);
+    }
+
+    return Object.keys(newErrors).length === 0;
+  };
+
   // --- Save Handler ---
   const handleSave = async () => {
-    if (!title.trim()) return alert("Please enter a title.");
-    if (questions.some(q => !q.question_text.trim())) return alert("All questions must have text.");
-    
-    const invalidMCQ = questions.find(q => q.question_type === 'MCQ' && !q.correct_answer);
-    if (invalidMCQ) return alert("All MCQs must have a correct answer selected.");
+    if (!validateForm()) {
+       // Optional: smoothly scroll to top if meta errors exist
+       if (errors.title || errors.duration || errors.dueDate) {
+         window.scrollTo({ top: 0, behavior: 'smooth' });
+       }
+       return; 
+    }
 
     setLoading(true);
+    
+    // Ensure Date object format for backend
+    const dateObj = new Date(dueDate);
+    
     const payload = {
-      title, description, duration_minutes: duration, questions, course_id: courseId
+      title: title.trim(), 
+      description: description.trim(), 
+      duration_minutes: Number(duration), 
+      dueDate: dateObj.toISOString(),
+      questions, 
+      course_id: courseId
     };
 
     try {
@@ -126,7 +215,7 @@ export default function QuestionBuilder({ initialData, courseId, onSaveSuccess }
       }
       onSaveSuccess();
     } catch (error) {
-      alert("Failed to save.");
+      alert("Failed to save assessment. Please try again.");
       console.error(error);
     } finally {
       setLoading(false);
@@ -158,27 +247,70 @@ export default function QuestionBuilder({ initialData, courseId, onSaveSuccess }
         </div>
         
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="md:col-span-2 space-y-2">
-            <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">Title</label>
+          <div className="space-y-2">
+            <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+              Title <span className="text-red-500">*</span>
+            </label>
             <input 
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Mid-Semester Java Exam"
-              className="w-full p-3 bg-gray-50 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition font-medium text-gray-800"
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (errors.title) setErrors({...errors, title: ''});
+              }}
+              placeholder="e.g. Mid-Semester Exam"
+              className={cn(
+                "w-full p-3 bg-gray-50 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none transition font-medium text-gray-800",
+                errors.title ? "border-red-400 focus:border-red-500 focus:ring-red-200" : "focus:border-indigo-500"
+              )}
             />
+            {errors.title && <p className="text-red-500 text-xs mt-1">{errors.title}</p>}
           </div>
+
           <div className="space-y-2">
-            <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">Duration (Mins)</label>
+            <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+              Duration (Mins) <span className="text-red-500">*</span>
+            </label>
             <div className="relative">
-              <Clock className="absolute left-3 top-3 text-gray-400 w-5 h-5" />
+              <Clock className={cn("absolute left-3 top-3 w-5 h-5", errors.duration ? "text-red-400" : "text-gray-400")} />
               <input 
                 type="number"
+                min="1"
                 value={duration}
-                onChange={(e) => setDuration(parseInt(e.target.value))}
-                className="w-full pl-10 p-3 bg-gray-50 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition font-bold text-gray-700"
+                onChange={(e) => {
+                  setDuration(e.target.value === '' ? '' : parseInt(e.target.value));
+                  if (errors.duration) setErrors({...errors, duration: ''});
+                }}
+                className={cn(
+                  "w-full pl-10 p-3 bg-gray-50 border rounded-lg focus:ring-2 outline-none transition font-bold text-gray-700",
+                  errors.duration ? "border-red-400 focus:ring-red-200 focus:border-red-500" : "focus:ring-indigo-500 focus:border-indigo-500"
+                )}
               />
             </div>
+            {errors.duration && <p className="text-red-500 text-xs mt-1">{errors.duration}</p>}
           </div>
+
+          <div className="space-y-2">
+            <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+              Due Date & Time <span className="text-red-500">*</span>
+            </label>
+            <div className="relative">
+              <CalendarClock className={cn("absolute left-3 top-3 w-5 h-5", errors.dueDate ? "text-red-400" : "text-gray-400")} />
+              <input 
+                type="datetime-local"
+                value={dueDate}
+                onChange={(e) => {
+                  setDueDate(e.target.value);
+                  if (errors.dueDate) setErrors({...errors, dueDate: ''});
+                }}
+                className={cn(
+                  "w-full pl-10 p-3 bg-gray-50 border rounded-lg focus:ring-2 outline-none transition font-medium text-gray-700 text-sm",
+                  errors.dueDate ? "border-red-400 focus:ring-red-200 focus:border-red-500" : "focus:ring-indigo-500 focus:border-indigo-500"
+                )}
+              />
+            </div>
+            {errors.dueDate && <p className="text-red-500 text-xs mt-1">{errors.dueDate}</p>}
+          </div>
+
           <div className="md:col-span-3 space-y-2">
             <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">Description (Optional)</label>
             <textarea 
@@ -213,14 +345,21 @@ export default function QuestionBuilder({ initialData, courseId, onSaveSuccess }
             exit={{ opacity: 0, height: 0 }}
             className={cn(
               "bg-white rounded-xl border shadow-sm overflow-hidden transition-all group",
-              activeQuestionIndex === idx ? "ring-2 ring-indigo-500 border-transparent shadow-md" : "hover:border-indigo-200"
+              activeQuestionIndex === idx ? "ring-2 ring-indigo-500 border-transparent shadow-md" : "hover:border-indigo-200",
+              errors[`q_${idx}`] && activeQuestionIndex !== idx ? "border-red-400 bg-red-50/20" : ""
             )}
             onClick={() => setActiveQuestionIndex(idx)}
           >
             {/* Question Header Bar */}
-            <div className="bg-gray-50/80 px-4 py-3 border-b flex justify-between items-center gap-4">
+            <div className={cn(
+              "px-4 py-3 border-b flex justify-between items-center gap-4",
+              errors[`q_${idx}`] ? "bg-red-50/50" : "bg-gray-50/80"
+            )}>
               <div className="flex items-center gap-3">
-                <span className="w-6 h-6 rounded bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center justify-center shrink-0">
+                <span className={cn(
+                  "w-6 h-6 rounded text-xs font-bold flex items-center justify-center shrink-0",
+                  errors[`q_${idx}`] ? "bg-red-100 text-red-700" : "bg-indigo-100 text-indigo-700"
+                )}>
                   {idx + 1}
                 </span>
                 <div className="flex items-center gap-2">
@@ -244,7 +383,7 @@ export default function QuestionBuilder({ initialData, courseId, onSaveSuccess }
                     type="number" 
                     min="1"
                     value={q.marks}
-                    onChange={(e) => updateQuestion(idx, 'marks', parseInt(e.target.value))}
+                    onChange={(e) => updateQuestion(idx, 'marks', parseInt(e.target.value) || 0)}
                     className="w-8 text-center font-bold text-sm outline-none text-gray-700"
                   />
                 </div>
@@ -257,6 +396,14 @@ export default function QuestionBuilder({ initialData, courseId, onSaveSuccess }
                 </button>
               </div>
             </div>
+
+            {/* Error banner inside question */}
+            {errors[`q_${idx}`] && activeQuestionIndex === idx && (
+               <div className="bg-red-50 px-6 py-2 border-b border-red-100 flex items-center gap-2 text-red-600 text-xs font-bold">
+                 <AlertCircle className="w-4 h-4" />
+                 {errors[`q_${idx}`]}
+               </div>
+            )}
 
             {/* Question Body */}
             <div className="p-4 sm:p-6 space-y-4">
@@ -290,7 +437,10 @@ export default function QuestionBuilder({ initialData, courseId, onSaveSuccess }
                         value={opt}
                         onChange={(e) => handleOptionChange(idx, optIdx, e.target.value)}
                         placeholder={`Option ${optIdx + 1}`}
-                        className="flex-1 bg-gray-50 border-b border-transparent focus:border-indigo-500 px-3 py-2 rounded text-sm outline-none focus:bg-white transition"
+                        className={cn(
+                          "flex-1 bg-gray-50 border-b border-transparent focus:border-indigo-500 px-3 py-2 rounded text-sm outline-none focus:bg-white transition",
+                          !opt.trim() && errors[`q_${idx}`] ? "border-red-300 bg-red-50" : ""
+                        )}
                       />
                       
                       <button 
@@ -324,12 +474,17 @@ export default function QuestionBuilder({ initialData, courseId, onSaveSuccess }
               {/* Correct Answer Field for Non-MCQ */}
               {q.question_type !== 'MCQ' && q.question_type !== 'DESCRIPTIVE' && (
                 <div className="mt-4">
-                  <label className="text-xs font-bold text-emerald-600 uppercase mb-1 block">Correct Answer Key</label>
+                  <label className="text-xs font-bold text-emerald-600 uppercase mb-1 block">Correct Answer Key <span className="text-red-500">*</span></label>
                   <input 
                     value={q.correct_answer}
                     onChange={(e) => updateQuestion(idx, 'correct_answer', e.target.value)}
                     placeholder="Enter the exact answer key..."
-                    className="w-full p-3 border-2 border-emerald-100 rounded-lg focus:border-emerald-500 outline-none bg-emerald-50/30 font-medium text-gray-800"
+                    className={cn(
+                      "w-full p-3 border-2 rounded-lg outline-none font-medium text-gray-800",
+                      errors[`q_${idx}`] && !q.correct_answer.trim() 
+                        ? "border-red-400 bg-red-50 focus:border-red-500" 
+                        : "border-emerald-100 focus:border-emerald-500 bg-emerald-50/30"
+                    )}
                   />
                 </div>
               )}
@@ -351,8 +506,14 @@ export default function QuestionBuilder({ initialData, courseId, onSaveSuccess }
 
       {/* Footer / Save Action */}
       <div className="fixed bottom-0 left-0 right-0 p-4 bg-white border-t z-40 flex justify-end items-center gap-4 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] sm:static sm:border-0 sm:shadow-none sm:bg-transparent sm:p-0">
-         <div className="text-sm text-gray-500 hidden sm:block mr-auto">
-            Review your details before saving.
+         <div className="text-sm text-gray-500 hidden sm:block mr-auto flex-1">
+           {Object.keys(errors).length > 0 ? (
+             <span className="text-red-500 font-medium flex items-center gap-1">
+               <AlertCircle className="w-4 h-4" /> Please fix the highlighted errors before saving.
+             </span>
+           ) : (
+             "Review your details before saving."
+           )}
          </div>
          <button 
            onClick={handleSave}

@@ -45,6 +45,7 @@ interface SubjectFormData {
   description: string;
 }
 
+type FormErrors = Partial<Record<keyof SubjectFormData, string>>;
 
 export default function Subjects() {
   // --- State ---
@@ -70,6 +71,9 @@ export default function Subjects() {
     credit_hours: '', 
     description: '',
   });
+  
+  // Validation State
+  const [errors, setErrors] = useState<FormErrors>({});
 
 // --- Data Fetching ---
   const fetchSubjects = async () => {
@@ -78,7 +82,6 @@ export default function Subjects() {
       const data = await getSubjects();
       
       // 1. SORT: Oldest items first, Newest items last
-      // This ensures the list grows downwards
       const sortedData = data.sort((a: any, b: any) => {
         const dateA = new Date(a.createdAt || 0).getTime();
         const dateB = new Date(b.createdAt || 0).getTime();
@@ -119,10 +122,55 @@ export default function Subjects() {
     setFilteredSubjects(filtered);
   }, [subjects, searchTerm]);
 
-  // --- Handlers ---
+  // --- Validation ---
+  const validateForm = (): boolean => {
+    const newErrors: FormErrors = {};
 
+    if (!formData.title.trim()) {
+      newErrors.title = "Subject title is required.";
+    } else if (formData.title.length < 3) {
+      newErrors.title = "Title must be at least 3 characters long.";
+    }
+
+    if (!formData.subject_code.trim()) {
+      newErrors.subject_code = "Subject code is required.";
+    } else if (formData.subject_code.length < 2) {
+      newErrors.subject_code = "Subject code is too short.";
+    }
+
+    if (!formData.subject_type.trim()) {
+      newErrors.subject_type = "Subject type is required.";
+    }
+
+    const credits = Number(formData.credit_hours);
+    if (formData.credit_hours === '') {
+      newErrors.credit_hours = "Credit hours are required.";
+    } else if (isNaN(credits) || credits <= 0) {
+      newErrors.credit_hours = "Credit hours must be a valid number greater than 0.";
+    }
+
+    if (!formData.description.trim()) {
+      newErrors.description = "Description is required.";
+    } else if (formData.description.length < 10) {
+      newErrors.description = "Description must be at least 10 characters long.";
+    }
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
+  // Clear specific error on change
+  const handleChange = (field: keyof SubjectFormData, value: string | number) => {
+    setFormData((prev) => ({ ...prev, [field]: value }));
+    if (errors[field]) {
+      setErrors((prev) => ({ ...prev, [field]: undefined }));
+    }
+  };
+
+  // --- Handlers ---
   const handleAdd = () => {
     setModalMode('add');
+    setErrors({});
     setFormData({ 
       title: '', 
       subject_code: '', 
@@ -135,6 +183,7 @@ export default function Subjects() {
 
   const handleEdit = (subject: Subject) => {
     setModalMode('edit');
+    setErrors({});
     setSelectedSubject(subject);
     setFormData({
       title: subject.title,
@@ -148,19 +197,18 @@ export default function Subjects() {
   };
 
   const handleSubmit = async () => {
-    if (!formData.title || !formData.subject_type) {
-      alert("Title and Subject Type are required.");
+    if (!validateForm()) {
       return;
     }
 
     try {
       setSaving(true);
       const payload = {
-        title: formData.title,
-        subject_code: formData.subject_code.toUpperCase(),
-        subject_type: formData.subject_type.toUpperCase(),
-        credit_hours: formData.credit_hours === '' ? 0 : Number(formData.credit_hours),
-        description: formData.description,
+        title: formData.title.trim(),
+        subject_code: formData.subject_code.trim().toUpperCase(),
+        subject_type: formData.subject_type.trim().toUpperCase(),
+        credit_hours: Number(formData.credit_hours),
+        description: formData.description.trim(),
       };
 
       if (modalMode === 'add') {
@@ -408,31 +456,43 @@ export default function Subjects() {
               Subject Title <span className="text-red-500">*</span>
             </label>
             <div className="relative group">
-              <BookOpen className="absolute left-3.5 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-[#137ec2] transition-colors" />
+              <BookOpen className={`absolute left-3.5 top-1/2 transform -translate-y-1/2 w-4 h-4 transition-colors ${errors.title ? 'text-red-400' : 'text-gray-400 group-focus-within:text-[#137ec2]'}`} />
               <input
                 type="text"
                 placeholder="e.g. Advanced Mathematics"
                 value={formData.title}
-                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                className="w-full pl-10 pr-4 py-3 bg-white border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#137ec2]/20 focus:border-[#137ec2] transition-all text-sm font-medium text-gray-900 placeholder:text-gray-400 hover:border-gray-400"
+                onChange={(e) => handleChange('title', e.target.value)}
+                className={`w-full pl-10 pr-4 py-3 bg-white border rounded-xl focus:outline-none focus:ring-2 transition-all text-sm font-medium text-gray-900 placeholder:text-gray-400 ${
+                  errors.title 
+                    ? 'border-red-500 focus:ring-red-200 focus:border-red-500' 
+                    : 'border-gray-300 hover:border-gray-400 focus:ring-[#137ec2]/20 focus:border-[#137ec2]'
+                }`}
               />
             </div>
+            {errors.title && <p className="text-red-500 text-xs mt-1.5 ml-1">{errors.title}</p>}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             {/* Subject Code */}
             <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Subject Code</label>
+              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">
+                Subject Code <span className="text-red-500">*</span>
+              </label>
               <div className="relative group">
-                <Hash className="absolute left-3.5 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-[#137ec2] transition-colors" />
+                <Hash className={`absolute left-3.5 top-1/2 transform -translate-y-1/2 w-4 h-4 transition-colors ${errors.subject_code ? 'text-red-400' : 'text-gray-400 group-focus-within:text-[#137ec2]'}`} />
                 <input
                   type="text"
                   placeholder="e.g. CS101"
                   value={formData.subject_code}
-                  onChange={(e) => setFormData({ ...formData, subject_code: e.target.value.toUpperCase() })}
-                  className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#137ec2]/20 focus:border-[#137ec2] transition-all text-sm uppercase placeholder:normal-case font-mono"
+                  onChange={(e) => handleChange('subject_code', e.target.value.toUpperCase())}
+                  className={`w-full pl-10 pr-4 py-3 border rounded-xl focus:outline-none focus:ring-2 transition-all text-sm uppercase placeholder:normal-case font-mono ${
+                    errors.subject_code
+                      ? 'border-red-500 focus:ring-red-200 focus:border-red-500'
+                      : 'border-gray-300 hover:border-gray-400 focus:ring-[#137ec2]/20 focus:border-[#137ec2]'
+                  }`}
                 />
               </div>
+              {errors.subject_code && <p className="text-red-500 text-xs mt-1.5 ml-1">{errors.subject_code}</p>}
             </div>
 
             {/* Subject Type */}
@@ -441,24 +501,31 @@ export default function Subjects() {
                 Type <span className="text-red-500">*</span>
               </label>
               <div className="relative group">
-                <Tag className="absolute left-3.5 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-[#137ec2] transition-colors" />
+                <Tag className={`absolute left-3.5 top-1/2 transform -translate-y-1/2 w-4 h-4 transition-colors ${errors.subject_type ? 'text-red-400' : 'text-gray-400 group-focus-within:text-[#137ec2]'}`} />
                 <input
                   type="text"
                   placeholder="e.g. AR, ME, CORE"
                   value={formData.subject_type}
-                  onChange={(e) => setFormData({ ...formData, subject_type: e.target.value.toUpperCase() })}
-                  className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#137ec2]/20 focus:border-[#137ec2] transition-all text-sm uppercase placeholder:normal-case"
+                  onChange={(e) => handleChange('subject_type', e.target.value.toUpperCase())}
+                  className={`w-full pl-10 pr-4 py-3 border rounded-xl focus:outline-none focus:ring-2 transition-all text-sm uppercase placeholder:normal-case ${
+                    errors.subject_type
+                      ? 'border-red-500 focus:ring-red-200 focus:border-red-500'
+                      : 'border-gray-300 hover:border-gray-400 focus:ring-[#137ec2]/20 focus:border-[#137ec2]'
+                  }`}
                 />
               </div>
+              {errors.subject_type && <p className="text-red-500 text-xs mt-1.5 ml-1">{errors.subject_type}</p>}
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             {/* Credits */}
             <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Credit Hours</label>
+              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">
+                Credit Hours <span className="text-red-500">*</span>
+              </label>
               <div className="relative group">
-                <Clock className="absolute left-3.5 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-[#137ec2] transition-colors" />
+                <Clock className={`absolute left-3.5 top-1/2 transform -translate-y-1/2 w-4 h-4 transition-colors ${errors.credit_hours ? 'text-red-400' : 'text-gray-400 group-focus-within:text-[#137ec2]'}`} />
                 <input
                   type="number"
                   min="0"
@@ -466,11 +533,16 @@ export default function Subjects() {
                   value={formData.credit_hours}
                   onChange={(e) => {
                     const val = e.target.value;
-                    setFormData({ ...formData, credit_hours: val === '' ? '' : val });
+                    handleChange('credit_hours', val === '' ? '' : val);
                   }}
-                  className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#137ec2]/20 focus:border-[#137ec2] transition-all text-sm"
+                  className={`w-full pl-10 pr-4 py-3 border rounded-xl focus:outline-none focus:ring-2 transition-all text-sm ${
+                    errors.credit_hours
+                      ? 'border-red-500 focus:ring-red-200 focus:border-red-500'
+                      : 'border-gray-300 hover:border-gray-400 focus:ring-[#137ec2]/20 focus:border-[#137ec2]'
+                  }`}
                 />
               </div>
+              {errors.credit_hours && <p className="text-red-500 text-xs mt-1.5 ml-1">{errors.credit_hours}</p>}
             </div>
             
             {/* Empty div for layout balance */}
@@ -479,17 +551,24 @@ export default function Subjects() {
 
           {/* Description */}
           <div>
-            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Description</label>
+            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">
+              Description <span className="text-red-500">*</span>
+            </label>
             <div className="relative group">
-              <FileText className="absolute left-3.5 top-3.5 w-4 h-4 text-gray-400 group-focus-within:text-[#137ec2] transition-colors" />
+              <FileText className={`absolute left-3.5 top-3.5 w-4 h-4 transition-colors ${errors.description ? 'text-red-400' : 'text-gray-400 group-focus-within:text-[#137ec2]'}`} />
               <textarea
                 rows={3}
                 placeholder="Brief description of the subject..."
                 value={formData.description}
-                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#137ec2]/20 focus:border-[#137ec2] transition-all text-sm resize-none"
+                onChange={(e) => handleChange('description', e.target.value)}
+                className={`w-full pl-10 pr-4 py-3 border rounded-xl focus:outline-none focus:ring-2 transition-all text-sm resize-none ${
+                  errors.description
+                    ? 'border-red-500 focus:ring-red-200 focus:border-red-500'
+                    : 'border-gray-300 hover:border-gray-400 focus:ring-[#137ec2]/20 focus:border-[#137ec2]'
+                }`}
               />
             </div>
+            {errors.description && <p className="text-red-500 text-xs mt-1.5 ml-1">{errors.description}</p>}
           </div>
 
           {/* Modal Actions */}

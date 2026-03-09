@@ -230,17 +230,31 @@ const SubjectAssignments: React.FC = () => {
     setDescription('');
   };
 
-  // Check if locked due to date
+  // --- VALIDATION LOGIC ---
+  const isAssignmentGraded = (assignment: ExtendedAssignment | null) => {
+    if (!assignment) return false;
+    return assignment.submission_status === 'GRADED' || assignment.grade !== null;
+  };
+
+  // Check if locked due to date or grade
   const isSubmissionLocked = (assignment: ExtendedAssignment | null) => {
     if (!assignment) return true;
+    if (isAssignmentGraded(assignment)) return true; // Strictly lock if graded
+    
     const dueDate = parseISO(assignment.due_date);
     // Locked if: Past Due AND Not Submitted/Resubmitted
     const isCompleted = ['SUBMITTED', 'GRADED', 'RESUBMITTED'].includes(assignment.submission_status);
     return !isCompleted && isValid(dueDate) && isPast(dueDate);
   };
 
- const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
+
+    if (isAssignmentGraded(selectedAssignment)) {
+        alert("You cannot add files to an assignment that has already been graded.");
+        if (fileInputRef.current) fileInputRef.current.value = ''; 
+        return;
+    }
     
     //  LOCK CHECK
     if (isSubmissionLocked(selectedAssignment)) {
@@ -275,11 +289,20 @@ const SubjectAssignments: React.FC = () => {
   };
 
   const removeFile = (index: number) => {
+    if (isAssignmentGraded(selectedAssignment)) {
+        alert("You cannot remove files from an assignment that has already been graded.");
+        return;
+    }
     setAttachedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
   const handleSubmit = async () => {
     if (!selectedAssignment) return;
+
+    if (isAssignmentGraded(selectedAssignment)) {
+        alert("This assignment has already been graded and cannot be turned in again.");
+        return;
+    }
 
     //  LOCK CHECK
     if (isSubmissionLocked(selectedAssignment)) {
@@ -303,7 +326,15 @@ const SubjectAssignments: React.FC = () => {
   };
 
   const handleUnsubmit = async () => {
-    if (!selectedAssignment || !confirm("Unsubmit to add or change files?")) return;
+    if (!selectedAssignment) return;
+    
+    if (isAssignmentGraded(selectedAssignment)) {
+        alert("You cannot unsubmit an assignment that has already been graded by the teacher.");
+        return;
+    }
+    
+    if (!confirm("Unsubmit to add or change files?")) return;
+    
     setIsSubmitting(true);
     try {
       await unsubmitAssignment(selectedAssignment._id);
@@ -329,7 +360,7 @@ const SubjectAssignments: React.FC = () => {
   // VIEW 1: SELECTED ASSIGNMENT
   if (selectedAssignment) {
     const isSubmitted = selectedAssignment.submission_status === 'SUBMITTED' || selectedAssignment.submission_status === 'GRADED' || selectedAssignment.submission_status === 'RESUBMITTED';
-    const isGraded = selectedAssignment.grade !== null; 
+    const isGraded = selectedAssignment.grade !== null || selectedAssignment.submission_status === 'GRADED'; 
     const dueDate = parseISO(selectedAssignment.due_date);
     const submittedDate = selectedAssignment.submitted_at ? parseISO(selectedAssignment.submitted_at) : new Date();
     
@@ -511,6 +542,7 @@ const SubjectAssignments: React.FC = () => {
                          )}
                        </div>
 
+                       {/* Only allow unsubmitting if NOT graded */}
                        {!isGraded && (
                          <button onClick={handleUnsubmit} className="w-full py-2.5 text-sm font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition-colors border border-red-100">Unsubmit Assignment</button>
                        )}

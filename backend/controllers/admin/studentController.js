@@ -3,7 +3,9 @@ import bcrypt from "bcryptjs";
 import fs from "fs";
 import { v2 as cloudinary } from "cloudinary"; // Import Cloudinary
 import { logActivity } from "../../controllers/admin/activityLogController.js";
-
+import csv from 'csv-parser';
+import Student from "../../models/User.js";
+import XLSX from "xlsx"; // For Excel file parsing (if needed in the future)
 // 1. Configure Cloudinary
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -163,38 +165,36 @@ export const createStudent = async (req, res) => {
 ========================================== */
 // @route PUT /api/admin/students/:numeric_id
 export const updateStudent = async (req, res) => {
-  const { id } = req.params; 
+  const { id } = req.params;
   const { full_name, email, phone, date_of_birth, user_id } = req.body;
 
   try {
     const updateData = {};
+
     if (full_name) updateData.name = full_name;
     if (email) updateData.email = email;
     if (phone) updateData.phone_number = phone;
     if (date_of_birth) updateData.date_of_birth = date_of_birth;
     if (user_id) updateData.user_id = user_id;
 
-    // Handle New Image Upload
+    // Handle Image Upload
     if (req.file) {
-      // 1. Find the student to get the OLD image URL
-      const oldStudent = await User.findOne({ numeric_id: parseInt(id) });
-      
+      const oldStudent = await User.findById(id);
+
       if (oldStudent && oldStudent.profile_image) {
-        // 2. Delete the OLD image from Cloudinary
         const publicId = getPublicIdFromUrl(oldStudent.profile_image);
         if (publicId) {
           await cloudinary.uploader.destroy(publicId);
         }
       }
 
-      // 3. Upload NEW image to Cloudinary
       try {
         const result = await cloudinary.uploader.upload(req.file.path, {
           folder: "students",
         });
+
         updateData.profile_image = result.secure_url;
-        
-        // Delete local temp file
+
         fs.unlinkSync(req.file.path);
       } catch (uploadError) {
         if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
@@ -202,76 +202,62 @@ export const updateStudent = async (req, res) => {
       }
     }
 
-    // Update MongoDB
-    const updatedStudent = await User.findOneAndUpdate(
-      { numeric_id: parseInt(id) }, 
+    const updatedStudent = await User.findByIdAndUpdate(
+      id,
       { $set: updateData },
       { new: true, runValidators: true }
     );
 
     if (!updatedStudent) {
-        // Cleanup if update fails
-        // (Note: If upload succeeded but DB failed, you might technically have an orphan image in Cloudinary)
-        return res.status(404).json({ message: `Student #${id} not found` });
+      return res.status(404).json({ message: "Student not found" });
     }
 
     await logActivity(
-      req.user.id, "UPDATE_USER",
+      req.user.id,
+      "UPDATE_USER",
       `Updated student profile: ${updatedStudent.name} (${updatedStudent.user_id})`,
-      updatedStudent._id, "User", req
+      updatedStudent._id,
+      "User",
+      req
     );
 
-    res.json({ message: "Student updated successfully", student: updatedStudent });
+    res.json({
+      message: "Student updated successfully",
+      student: updatedStudent,
+    });
 
   } catch (error) {
     console.error("Update Student Error:", error);
+
     if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
 
     if (error.code === 11000) {
-        if (error.keyValue && error.keyValue.email) {
-            return res.status(400).json({ message: "Email already exists" });
-        }
-        return res.status(400).json({ message: "Duplicate field value entered" });
+      if (error.keyValue?.email) {
+        return res.status(400).json({ message: "Email already exists" });
+      }
+      return res.status(400).json({ message: "Duplicate field value entered" });
     }
+
     res.status(500).json({ message: "Server Error" });
   }
 };
-
 /* ==========================================
    4. DELETE STUDENT
 ========================================== */
 // @route DELETE /api/admin/students/:numeric_id
 export const deleteStudent = async (req, res) => {
   try {
-    const student = await User.findOne({ numeric_id: req.params.id });
+    const student = await User.findByIdAndDelete(req.params.id);
 
-    if (!student) return res.status(404).json({ message: "Student not found" });
-
-    // Remove Image from Cloudinary
-    if (student.profile_image) {
-      const publicId = getPublicIdFromUrl(student.profile_image);
-      if (publicId) {
-          await cloudinary.uploader.destroy(publicId);
-      }
+    if (!student) {
+      return res.status(404).json({ message: "Student not found" });
     }
 
-    const studentName = student.name;
-    const studentUserId = student.user_id;
-    const studentObjId = student._id;
-
-    // Remove from MongoDB
-    await student.deleteOne();
-
-    await logActivity(
-      req.user.id, "DELETE_USER",
-      `Removed student: ${studentName} (${studentUserId})`,
-      studentObjId, "User", req
-    );
-
     res.json({ message: "Student deleted successfully" });
+
   } catch (error) {
     console.error("Delete Student Error:", error);
-    res.status(500).json({ message: "Server Error" });
+    res.status(500).json({ message: "Server error" });
   }
 };
 
@@ -296,5 +282,111 @@ export const getClassAnalytics = async (req, res) => {
     res.json(analyticsData);
   } catch (error) {
     res.status(500).json({ message: "Server Error" });
+  }
+};
+
+export const bulkUploadStudents = async (req, res) => {
+  try {
+    const { course_id, batch_id } = req.body;
+    const file = req.file;
+
+    if (!file) {
+      return res.status(400).json({ message: "Please upload a file" });
+    }
+
+    const studentsToInsert = [];
+    const errors = [];
+
+    // Generate default password
+    const saltRounds = 10;
+    const defaultPasswordHash = await bcrypt.hash("student123", saltRounds);
+
+    // Detect file extension
+    const ext = file.originalname.split(".").pop().toLowerCase();
+    const allowed = ["csv", "xlsx", "xls", "tsv"];
+
+    if (!allowed.includes(ext)) {
+      fs.unlinkSync(file.path);
+      return res.status(400).json({ message: "Unsupported file format" });
+    }
+
+    // Read workbook (supports csv/xlsx/xls/tsv)
+    const workbook = XLSX.readFile(file.path);
+    const sheetName = workbook.SheetNames[0];
+    const sheet = workbook.Sheets[sheetName];
+
+    const rows = XLSX.utils.sheet_to_json(sheet);
+
+    rows.forEach((row) => {
+      const user_id = row["Student ID"];
+      const name = row["Full Name"];
+      const email = row["Email"];
+      const phone_number = row["Phone"];
+      const dob = row["Date of Birth (YYYY-MM-DD)"];
+
+      if (user_id && name && email) {
+        studentsToInsert.push({
+          user_id: user_id.trim(),
+          name: name.trim(),
+          email: email.trim().toLowerCase(),
+          phone_number: phone_number || null,
+          date_of_birth: dob ? new Date(dob) : null,
+          course: course_id,
+          batch: batch_id,
+          role: "student",
+          password_hash: defaultPasswordHash
+        });
+      } else {
+        errors.push(`Missing required data: ${JSON.stringify(row)}`);
+      }
+    });
+
+    // Remove temp file
+    if (fs.existsSync(file.path)) {
+      fs.unlinkSync(file.path);
+    }
+
+    if (studentsToInsert.length === 0) {
+      return res.status(400).json({
+        message: "No valid student data found in file.",
+        errors
+      });
+    }
+
+    let successCount = 0;
+
+    // Save one-by-one to keep auto increment safe
+    for (const studentData of studentsToInsert) {
+      try {
+        const newStudent = new User(studentData);
+        await newStudent.save();
+        successCount++;
+      } catch (err) {
+        if (err.code === 11000) {
+          errors.push(`Duplicate skipped: ${studentData.email} or ${studentData.user_id}`);
+        } else {
+          errors.push(`Error saving ${studentData.user_id}: ${err.message}`);
+        }
+      }
+    }
+
+    const statusCode = successCount > 0 ? 201 : 400;
+
+    res.status(statusCode).json({
+      message: `Successfully uploaded ${successCount} students.`,
+      errors: errors.length > 0 ? errors : undefined
+    });
+
+  } catch (error) {
+    console.error("Bulk upload error:", error);
+
+    if (req.file && fs.existsSync(req.file.path)) {
+      fs.unlinkSync(req.file.path);
+    }
+
+    res.status(500).json({
+      message: "Server error during file upload",
+      error: error.message
+    });
   }
 };

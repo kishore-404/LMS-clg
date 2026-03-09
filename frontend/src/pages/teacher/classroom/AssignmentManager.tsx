@@ -67,6 +67,8 @@ export default function AssignmentManager({ courseId: propCourseId, subjectId: p
     total_marks: 100,
   });
 
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
   const [targetMode, setTargetMode] = useState<'WHOLE' | 'GROUP' | 'INDIVIDUAL'>('WHOLE');
   const [availableGroups, setAvailableGroups] = useState<Group[]>([]);
   const [availableStudents, setAvailableStudents] = useState<Student[]>([]);
@@ -110,8 +112,50 @@ export default function AssignmentManager({ courseId: propCourseId, subjectId: p
     }
   };
 
-  // --- HANDLERS ---
+  // --- VALIDATION ---
+  const validateForm = () => {
+    const newErrors: Record<string, string> = {};
 
+    if (!formData.title.trim()) {
+      newErrors.title = 'Assignment title is required';
+    }
+
+    if (!formData.due_date) {
+      newErrors.due_date = 'Due date is required';
+    } else {
+      // Create local date object to avoid timezone shifting issues
+      const [year, month, day] = formData.due_date.split('-');
+      const selectedDate = new Date(Number(year), Number(month) - 1, Number(day));
+      
+      const today = new Date();
+      today.setHours(0, 0, 0, 0); // Reset time to midnight for accurate day comparison
+
+      if (selectedDate < today) {
+        newErrors.due_date = 'Due date cannot be in the past';
+      }
+    }
+
+    if (!formData.total_marks || formData.total_marks <= 0) {
+      newErrors.total_marks = 'Total marks must be greater than 0';
+    }
+
+    if (!formData.description.trim()) {
+      newErrors.description = 'Description/Instructions are required';
+    }
+
+    if (targetMode === 'GROUP' && selectedGroupIds.length === 0) {
+      newErrors.target = 'Please select at least one group';
+    }
+
+    if (targetMode === 'INDIVIDUAL' && selectedStudentIds.length === 0) {
+      newErrors.target = 'Please select at least one student';
+    }
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
+  // --- HANDLERS ---
   const handleOpenCreate = () => {
     resetForm();
     setEditingId(null);
@@ -127,6 +171,7 @@ export default function AssignmentManager({ courseId: propCourseId, subjectId: p
       due_date: new Date(assignment.due_date).toISOString().split('T')[0],
       total_marks: assignment.total_marks,
     });
+    setErrors({});
 
     if (assignment.target_type === 'ENTIRE_COURSE') {
       setTargetMode('WHOLE');
@@ -145,6 +190,11 @@ export default function AssignmentManager({ courseId: propCourseId, subjectId: p
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    
+    if (!validateForm()) {
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
@@ -203,10 +253,13 @@ export default function AssignmentManager({ courseId: propCourseId, subjectId: p
     setSelectedGroupIds([]);
     setSelectedStudentIds([]);
     setTargetMode('WHOLE');
+    setErrors({});
   };
 
   const toggleSelection = (id: string, list: string[], setList: Function) => {
     list.includes(id) ? setList(list.filter(i => i !== id)) : setList([...list, id]);
+    // Clear target error when user makes a selection
+    if (errors.target) setErrors({ ...errors, target: '' });
   };
 
   // --- RENDER ---
@@ -245,79 +298,95 @@ export default function AssignmentManager({ courseId: propCourseId, subjectId: p
             </h2>
           </div>
 
-          <form onSubmit={handleSubmit} className="p-8 space-y-8">
+          <form onSubmit={handleSubmit} className="p-8 space-y-8" noValidate>
             {/* 1. Basic Details */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="col-span-2">
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Assignment Title</label>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">Assignment Title <span className="text-red-500">*</span></label>
                 <input 
-                  required
                   type="text" 
-                  className="w-full border border-gray-300 rounded-lg p-3 focus:ring-2 focus:ring-orange-500 outline-none"
+                  className={`w-full border rounded-lg p-3 outline-none transition-all ${errors.title ? 'border-red-500 bg-red-50/50 focus:ring-2 focus:ring-red-500' : 'border-gray-300 focus:ring-2 focus:ring-orange-500'}`}
                   placeholder="e.g. Unit 3: Case Study Analysis"
                   value={formData.title}
-                  onChange={e => setFormData({...formData, title: e.target.value})}
+                  onChange={e => {
+                    setFormData({...formData, title: e.target.value});
+                    if (errors.title) setErrors({...errors, title: ''});
+                  }}
                 />
+                {errors.title && <p className="text-red-500 text-xs mt-1 ml-1">{errors.title}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Due Date</label>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">Due Date <span className="text-red-500">*</span></label>
                 <input 
-                  required
                   type="date" 
-                  className="w-full border border-gray-300 rounded-lg p-3 focus:ring-2 focus:ring-orange-500 outline-none"
+                  className={`w-full border rounded-lg p-3 outline-none transition-all ${errors.due_date ? 'border-red-500 bg-red-50/50 focus:ring-2 focus:ring-red-500' : 'border-gray-300 focus:ring-2 focus:ring-orange-500'}`}
                   value={formData.due_date}
-                  onChange={e => setFormData({...formData, due_date: e.target.value})}
+                  onChange={e => {
+                    setFormData({...formData, due_date: e.target.value});
+                    if (errors.due_date) setErrors({...errors, due_date: ''});
+                  }}
                 />
+                {errors.due_date && <p className="text-red-500 text-xs mt-1 ml-1">{errors.due_date}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Total Marks</label>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">Total Marks <span className="text-red-500">*</span></label>
                 <input 
                   type="number" 
-                  className="w-full border border-gray-300 rounded-lg p-3 focus:ring-2 focus:ring-orange-500 outline-none"
+                  min="1"
+                  className={`w-full border rounded-lg p-3 outline-none transition-all ${errors.total_marks ? 'border-red-500 bg-red-50/50 focus:ring-2 focus:ring-red-500' : 'border-gray-300 focus:ring-2 focus:ring-orange-500'}`}
                   value={formData.total_marks}
-                  onChange={e => setFormData({...formData, total_marks: Number(e.target.value)})}
+                  onChange={e => {
+                    setFormData({...formData, total_marks: Number(e.target.value)});
+                    if (errors.total_marks) setErrors({...errors, total_marks: ''});
+                  }}
                 />
+                {errors.total_marks && <p className="text-red-500 text-xs mt-1 ml-1">{errors.total_marks}</p>}
               </div>
 
               <div className="col-span-2">
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Instructions / Description</label>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">Instructions / Description <span className="text-red-500">*</span></label>
                 <textarea 
-                  required
                   rows={4}
-                  className="w-full border border-gray-300 rounded-lg p-3 focus:ring-2 focus:ring-orange-500 outline-none"
+                  className={`w-full border rounded-lg p-3 outline-none transition-all ${errors.description ? 'border-red-500 bg-red-50/50 focus:ring-2 focus:ring-red-500' : 'border-gray-300 focus:ring-2 focus:ring-orange-500'}`}
                   placeholder="Detailed instructions for students..."
                   value={formData.description}
-                  onChange={e => setFormData({...formData, description: e.target.value})}
+                  onChange={e => {
+                    setFormData({...formData, description: e.target.value});
+                    if (errors.description) setErrors({...errors, description: ''});
+                  }}
                 />
+                {errors.description && <p className="text-red-500 text-xs mt-1 ml-1">{errors.description}</p>}
               </div>
             </div>
 
             {/* 2. Target Audience */}
             <div className="pt-6 border-t">
-              <label className="block text-sm font-semibold text-gray-700 mb-4">Assign To:</label>
+              <label className="block text-sm font-semibold text-gray-700 mb-4">Assign To: <span className="text-red-500">*</span></label>
               
-              <div className="flex flex-wrap gap-4 mb-6">
-                <button type="button" onClick={() => setTargetMode('WHOLE')} className={`flex items-center gap-2 px-6 py-3 rounded-lg border font-medium transition-all ${targetMode === 'WHOLE' ? 'bg-orange-50 border-orange-500 text-orange-700 ring-1 ring-orange-500' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+              <div className="flex flex-wrap gap-4 mb-4">
+                <button type="button" onClick={() => { setTargetMode('WHOLE'); if(errors.target) setErrors({...errors, target: ''}); }} className={`flex items-center gap-2 px-6 py-3 rounded-lg border font-medium transition-all ${targetMode === 'WHOLE' ? 'bg-orange-50 border-orange-500 text-orange-700 ring-1 ring-orange-500' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
                   <Users size={18} /> Entire Class
                 </button>
-                <button type="button" onClick={() => setTargetMode('GROUP')} className={`flex items-center gap-2 px-6 py-3 rounded-lg border font-medium transition-all ${targetMode === 'GROUP' ? 'bg-purple-50 border-purple-500 text-purple-700 ring-1 ring-purple-500' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+                <button type="button" onClick={() => { setTargetMode('GROUP'); if(errors.target) setErrors({...errors, target: ''}); }} className={`flex items-center gap-2 px-6 py-3 rounded-lg border font-medium transition-all ${targetMode === 'GROUP' ? 'bg-purple-50 border-purple-500 text-purple-700 ring-1 ring-purple-500' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
                   <Users size={18} /> Specific Groups
                 </button>
-                <button type="button" onClick={() => setTargetMode('INDIVIDUAL')} className={`flex items-center gap-2 px-6 py-3 rounded-lg border font-medium transition-all ${targetMode === 'INDIVIDUAL' ? 'bg-blue-50 border-blue-500 text-blue-700 ring-1 ring-blue-500' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+                <button type="button" onClick={() => { setTargetMode('INDIVIDUAL'); if(errors.target) setErrors({...errors, target: ''}); }} className={`flex items-center gap-2 px-6 py-3 rounded-lg border font-medium transition-all ${targetMode === 'INDIVIDUAL' ? 'bg-blue-50 border-blue-500 text-blue-700 ring-1 ring-blue-500' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
                   <User size={18} /> Specific Students
                 </button>
               </div>
+              
+              {errors.target && <p className="text-red-500 text-sm font-medium mb-4">{errors.target}</p>}
 
               {/* Dynamic Selectors */}
               {targetMode === 'GROUP' && (
-                <div className="bg-purple-50 p-4 rounded-lg border border-purple-100 animate-fade-in">
-                  <h4 className="text-sm font-bold text-purple-800 mb-3">Select Groups:</h4>
+                <div className={`p-4 rounded-lg border animate-fade-in ${errors.target ? 'bg-red-50 border-red-200' : 'bg-purple-50 border-purple-100'}`}>
+                  <h4 className={`text-sm font-bold mb-3 ${errors.target ? 'text-red-800' : 'text-purple-800'}`}>Select Groups:</h4>
                   {availableGroups.length === 0 ? <p className="text-sm text-gray-500">No groups found.</p> : (
                     <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                       {availableGroups.map(group => (
-                        <label key={group._id} className="flex items-center gap-2 bg-white p-3 rounded border border-purple-100 cursor-pointer">
+                        <label key={group._id} className={`flex items-center gap-2 bg-white p-3 rounded border cursor-pointer ${errors.target ? 'border-red-100' : 'border-purple-100'}`}>
                           <input type="checkbox" className="rounded text-purple-600" checked={selectedGroupIds.includes(group._id)} onChange={() => toggleSelection(group._id, selectedGroupIds, setSelectedGroupIds)} />
                           <span className="text-sm font-medium">{group.group_name}</span>
                         </label>
@@ -328,9 +397,9 @@ export default function AssignmentManager({ courseId: propCourseId, subjectId: p
               )}
 
               {targetMode === 'INDIVIDUAL' && (
-                <div className="bg-blue-50 p-4 rounded-lg border border-blue-100 animate-fade-in">
-                  <h4 className="text-sm font-bold text-blue-800 mb-3">Select Students:</h4>
-                  <div className="max-h-60 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-2 bg-white p-2 rounded border border-blue-100">
+                <div className={`p-4 rounded-lg border animate-fade-in ${errors.target ? 'bg-red-50 border-red-200' : 'bg-blue-50 border-blue-100'}`}>
+                  <h4 className={`text-sm font-bold mb-3 ${errors.target ? 'text-red-800' : 'text-blue-800'}`}>Select Students:</h4>
+                  <div className={`max-h-60 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-2 bg-white p-2 rounded border ${errors.target ? 'border-red-100' : 'border-blue-100'}`}>
                     {availableStudents.map(student => (
                       <label key={student._id} className="flex items-center gap-3 p-2 hover:bg-gray-50 rounded cursor-pointer">
                         <input type="checkbox" className="rounded text-blue-600" checked={selectedStudentIds.includes(student._id)} onChange={() => toggleSelection(student._id, selectedStudentIds, setSelectedStudentIds)} />
@@ -392,10 +461,9 @@ export default function AssignmentManager({ courseId: propCourseId, subjectId: p
                   
                   <div className="flex items-center gap-4 text-xs text-gray-500 pt-2">
                     <div className="flex items-center gap-1">
-  <Calendar size={14} /> 
-  {/* Change this line below */}
-  Due: {new Date(assignment.due_date).toLocaleDateString('en-GB')}
-</div>
+                      <Calendar size={14} /> 
+                      Due: {new Date(assignment.due_date).toLocaleDateString('en-GB')}
+                    </div>
                     {/* Show subject name if listing all course assignments */}
                     {!subjectId && assignment.subject && (
                         <div className="flex items-center gap-1 text-gray-600">

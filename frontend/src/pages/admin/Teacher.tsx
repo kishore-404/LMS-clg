@@ -15,7 +15,6 @@ import {
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
 // --- Helper: Smart Image URL Handler ---
-// This handles both Cloudinary URLs (absolute) and old local uploads (relative)
 const getImageUrl = (path: string | undefined | null) => {
   if (!path) return null;
   if (path.startsWith('http') || path.startsWith('https')) {
@@ -92,6 +91,49 @@ export default function Teachers() {
     created_at: '', 
   });
   
+  // Validation State
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const validateForm = () => {
+    const newErrors: Record<string, string> = {};
+
+    // 1. Name Validation: Should not contain numbers
+    if (!formData.full_name.trim()) {
+      newErrors.full_name = 'Name is required';
+    } else if (/\d/.test(formData.full_name)) {
+      newErrors.full_name = 'Name cannot contain numbers';
+    }
+
+    // 2. Email Validation: Must end with @loyolacollege.edu
+    if (!formData.email) {
+      newErrors.email = 'Email is required';
+    } else if (!formData.email.endsWith('@loyolacollege.edu')) {
+      newErrors.email = 'Email must end with @loyolacollege.edu';
+    }
+
+    // 3. Phone Validation: Exactly 10 digits (if provided)
+    if (formData.phone && !/^\d{10}$/.test(formData.phone)) {
+      newErrors.phone = 'Phone number must be exactly 10 digits';
+    }
+
+    // 4. DOB Validation: Should not be in the future
+    if (!formData.date_of_birth) {
+      newErrors.date_of_birth = 'Date of birth is required';
+    } else {
+      const selectedDate = new Date(formData.date_of_birth);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0); // Reset time to compare just the date
+
+      if (selectedDate > today) {
+        newErrors.date_of_birth = 'Date of birth cannot be in the future';
+      }
+    }
+
+    setErrors(newErrors);
+    // Return true if there are no errors
+    return Object.keys(newErrors).length === 0;
+  };
+
   // --- Image & Cropping State ---
   const [imagePreview, setImagePreview] = useState<string | null>(null); 
   const [selectedBlob, setSelectedBlob] = useState<Blob | null>(null);   
@@ -188,6 +230,7 @@ export default function Teachers() {
       date_of_birth: '',
       created_at: today 
     });
+    setErrors({});
     setSelectedBlob(null);
     setImagePreview(null);
     setShowModal(true);
@@ -196,7 +239,7 @@ export default function Teachers() {
   const handleEdit = (teacher: User) => {
     setModalMode('edit');
     setSelectedTeacher(teacher);
-    
+    setErrors({});
     const dob = teacher.date_of_birth ? new Date(teacher.date_of_birth).toISOString().split('T')[0] : '';
     const joined = teacher.created_at ? new Date(teacher.created_at).toISOString().split('T')[0] : '';
 
@@ -209,7 +252,6 @@ export default function Teachers() {
       created_at: joined,
     });
 
-    // FIX: Use getImageUrl helper here
     if (teacher.profile_image) {
       setImagePreview(getImageUrl(teacher.profile_image));
     } else {
@@ -222,6 +264,12 @@ export default function Teachers() {
   };
 
   const handleSubmit = async () => {
+    // --- THIS IS THE FIX ---
+    // Check if the form is valid before doing anything else
+    if (!validateForm()) {
+      return; 
+    }
+
     try {
       const data = new FormData();
       data.append('full_name', formData.full_name);
@@ -230,6 +278,8 @@ export default function Teachers() {
       data.append('date_of_birth', formData.date_of_birth);
       data.append('date_joined', formData.created_at);
       
+      setErrors({});
+
       if (selectedBlob) {
         data.append('image', selectedBlob, 'profile.jpg');
       }
@@ -331,7 +381,6 @@ export default function Teachers() {
         return (
           <div className="flex items-center gap-3">
             {user.profile_image ? (
-               // FIX: Use getImageUrl helper
                <img 
                  src={getImageUrl(user.profile_image) || ''} 
                  alt="avatar" 
@@ -449,7 +498,6 @@ export default function Teachers() {
                     >
                         
                         {teacher.profile_image ? (
-                            // FIX: Use getImageUrl helper
                             <img src={getImageUrl(teacher.profile_image) || ''} alt="avatar" className="w-20 h-20 rounded-full object-cover border border-gray-100" />
                         ) : (
                             <div className="w-12 h-12 bg-gradient-to-br from-[#fdc800] to-[#e0b000] rounded-full flex items-center justify-center text-[#202020] font-bold text-lg shadow-sm">
@@ -539,62 +587,81 @@ export default function Teachers() {
                         </div>
                     )}
 
-                    <div className="md:col-span-2">
-                        <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Full Name <span className="text-red-500">*</span></label>
-                        <input
-                            type="text"
-                            placeholder="John Doe"
-                            value={formData.full_name}
-                            onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
-                            className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#137ec2]/20 focus:border-[#137ec2] transition-all text-sm text-gray-900"
-                        />
-                    </div>
+                <div className="md:col-span-2">
+                    <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Full Name <span className="text-red-500">*</span></label>
+                    <input
+                        type="text"
+                        placeholder="John Doe"
+                        value={formData.full_name}
+                        onChange={(e) => {
+                            setFormData({ ...formData, full_name: e.target.value });
+                            if (errors.full_name) setErrors({ ...errors, full_name: '' }); // Clear error on type
+                        }}
+                        className={`w-full px-4 py-2.5 border rounded-xl focus:outline-none focus:ring-2 transition-all text-sm text-gray-900 ${errors.full_name ? 'border-red-500 focus:ring-red-200' : 'border-gray-300 focus:ring-[#137ec2]/20 focus:border-[#137ec2]'}`}
+                    />
+                    {errors.full_name && <p className="text-red-500 text-xs mt-1 ml-1">{errors.full_name}</p>}
+                </div>
 
-                    <div>
-                        <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Email <span className="text-red-500">*</span></label>
-                        <input
-                            type="email"
-                            placeholder="john@school.edu"
-                            value={formData.email}
-                            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                            className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#137ec2]/20 focus:border-[#137ec2] transition-all text-sm text-gray-900"
-                        />
-                    </div>
+                <div>
+                    <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Email <span className="text-red-500">*</span></label>
+                    <input
+                        type="email"
+                        placeholder="john@loyolacollege.edu"
+                        value={formData.email}
+                        onChange={(e) => {
+                            setFormData({ ...formData, email: e.target.value });
+                            if (errors.email) setErrors({ ...errors, email: '' });
+                        }}
+                        className={`w-full px-4 py-2.5 border rounded-xl focus:outline-none focus:ring-2 transition-all text-sm text-gray-900 ${errors.email ? 'border-red-500 focus:ring-red-200' : 'border-gray-300 focus:ring-[#137ec2]/20 focus:border-[#137ec2]'}`}
+                    />
+                    {errors.email && <p className="text-red-500 text-xs mt-1 ml-1">{errors.email}</p>}
+                </div>
 
-                    <div>
-                        <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Phone</label>
-                        <input
-                            type="tel"
-                            placeholder="+1 (555) 000-0000"
-                            value={formData.phone}
-                            onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                            className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#137ec2]/20 focus:border-[#137ec2] transition-all text-sm text-gray-900"
-                        />
-                    </div>
+                <div>
+                    <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Phone</label>
+                    <input
+                        type="tel"
+                        placeholder="1234567890"
+                        value={formData.phone}
+                        onChange={(e) => {
+                            setFormData({ ...formData, phone: e.target.value });
+                            if (errors.phone) setErrors({ ...errors, phone: '' });
+                        }}
+                        className={`w-full px-4 py-2.5 border rounded-xl focus:outline-none focus:ring-2 transition-all text-sm text-gray-900 ${errors.phone ? 'border-red-500 focus:ring-red-200' : 'border-gray-300 focus:ring-[#137ec2]/20 focus:border-[#137ec2]'}`}
+                    />
+                    {errors.phone && <p className="text-red-500 text-xs mt-1 ml-1">{errors.phone}</p>}
+                </div>
 
-                    <div className="md:col-span-1">
-                        <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Date Joined</label>
-                        <input
-                            type="date"
-                            value={formData.created_at}
-                            onChange={(e) => setFormData({ ...formData, created_at: e.target.value })}
-                            className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#137ec2]/20 focus:border-[#137ec2] transition-all text-sm text-gray-900"
-                        />
-                    </div>
+                <div className="md:col-span-1">
+                    <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Date Joined</label>
+                    <input
+                        type="date"
+                        value={formData.created_at}
+                        onChange={(e) => setFormData({ ...formData, created_at: e.target.value })}
+                        className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#137ec2]/20 focus:border-[#137ec2] transition-all text-sm text-gray-900"
+                    />
+                </div>
 
-                    <div className="md:col-span-1">
-                        <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Date of Birth <span className="text-red-500">*</span></label>
-                        <input
-                            type="date"
-                            value={formData.date_of_birth}
-                            onChange={(e) => setFormData({ ...formData, date_of_birth: e.target.value })}
-                            className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#137ec2]/20 focus:border-[#137ec2] transition-all text-sm text-gray-900"
-                        />
+                <div className="md:col-span-1">
+                    <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5 ml-1">Date of Birth <span className="text-red-500">*</span></label>
+                    <input
+                        type="date"
+                        value={formData.date_of_birth}
+                        onChange={(e) => {
+                            setFormData({ ...formData, date_of_birth: e.target.value });
+                            if (errors.date_of_birth) setErrors({ ...errors, date_of_birth: '' });
+                        }}
+                        className={`w-full px-4 py-2.5 border rounded-xl focus:outline-none focus:ring-2 transition-all text-sm text-gray-900 ${errors.date_of_birth ? 'border-red-500 focus:ring-red-200' : 'border-gray-300 focus:ring-[#137ec2]/20 focus:border-[#137ec2]'}`}
+                    />
+                    {errors.date_of_birth ? (
+                        <p className="text-red-500 text-xs mt-1 ml-1">{errors.date_of_birth}</p>
+                    ) : (
                         <p className="text-[10px] text-gray-400 mt-1.5 ml-1 flex items-center gap-1">
                             <span className="w-1 h-1 rounded-full bg-blue-400"></span>
                             Sets password
                         </p>
-                    </div>
+                    )}
+                </div>
                 </div>
                 
                 <div className="flex gap-3 pt-6 border-t border-gray-100 mt-2">
@@ -687,7 +754,6 @@ export default function Teachers() {
                     <div className="flex flex-col items-center">
                         <div className="w-24 h-24 rounded-full p-1 bg-white/20 backdrop-blur-sm mb-4">
                             {mobileDetailUser.profile_image ? (
-                                // FIX: Use getImageUrl helper
                                 <img src={getImageUrl(mobileDetailUser.profile_image) || ''} className="w-full h-full rounded-full object-cover bg-white" />
                             ) : (
                                 <div className="w-full h-full bg-[#fdc800] rounded-full flex items-center justify-center text-[#202020] text-3xl font-bold border-4 border-white">

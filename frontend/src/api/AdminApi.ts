@@ -61,7 +61,15 @@ export const updateAdminProfile = async (formData: FormData) => {
   return response.data;
 };
 
-
+export const bulkUploadStudents = async (formData: FormData) => {
+  // Matches: router.post("/students/bulk-upload", ...) in your backend
+  const response = await api.post('/api/admin/students/bulk-upload', formData, {
+    headers: {
+      'Content-Type': 'multipart/form-data',
+    },
+  });
+  return response.data;
+};
 
 export const changeAdminPassword = async (passwords: { current: string; new: string }) => {
   const response = await api.put('/api/admin/change-password', {

@@ -3,7 +3,7 @@ import {
   ArrowLeft, Search, Plus, Mail, Phone, MoreVertical, 
   Filter, Download, Loader2, Trash2, Edit,  
   Calendar, Camera,  X, TrendingUp, AlertCircle, Users,
-  GraduationCap, ChevronRight
+  GraduationCap, ChevronRight, Upload, FileSpreadsheet
 } from 'lucide-react';
 import Cropper from 'react-easy-crop';
 import type { Point, Area } from "react-easy-crop";
@@ -16,15 +16,16 @@ import {
   createStudent, 
   updateStudent, 
   deleteStudent,
-  DgetClassAnalytics // ✅ The new function
+  DgetClassAnalytics,
+  bulkUploadStudents 
 } from '../../../api/AdminApi';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
 // --- Utilities ---
-const getImageUrl = (path: string | undefined | null) => {
-  if (!path) return null;
-  return path.startsWith('http') ? path : `${API_BASE}${path}`;
+const getImageUrl = (path?: string | null): string | undefined => {
+  if (!path) return undefined;
+  return path.startsWith("http") ? path : `${API_BASE}${path}`;
 };
 
 const getCroppedImgBlob = async (imageSrc: string, pixelCrop: Area): Promise<Blob | null> => {
@@ -43,7 +44,6 @@ const getCroppedImgBlob = async (imageSrc: string, pixelCrop: Area): Promise<Blo
 // --- Types (Matches Backend Response) ---
 interface Student {
   _id: string;
-  numeric_id: number;
   roll_no: string; 
   name: string;
   email: string;
@@ -86,13 +86,16 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
   const [showAttentionModal, setShowAttentionModal] = useState(false);
   
   const [modalMode, setModalMode] = useState<'add' | 'edit'>('add');
+  const [activeTab, setActiveTab] = useState<'manual' | 'bulk'>('manual');
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [mobileDetailStudent, setMobileDetailStudent] = useState<Student | null>(null);
   const [showCropModal, setShowCropModal] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'warning' } | null>(null);
 
-  // Form State
+  // Form State & Validation
   const [formData, setFormData] = useState({ user_id: '', full_name: '', email: '', phone: '', date_of_birth: '' });
+  const [errors, setErrors] = useState<Record<string, string>>({}); // ✅ Added error state
+
   const [imageFile, setImageFile] = useState<Blob | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [cropImageSrc, setCropImageSrc] = useState<string | null>(null);
@@ -100,16 +103,17 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const csvInputRef = useRef<HTMLInputElement>(null);
+  const [csvFile, setCsvFile] = useState<File | null>(null);
 
   useEffect(() => { if (toast) setTimeout(() => setToast(null), 4000); }, [toast]);
 
-  // --- DATA FETCHING (Simplified) ---
+  // --- DATA FETCHING ---
   const fetchData = useCallback(async () => {
     if (!course?.id) return;
     setLoading(true);
 
     try {
-      // ✅ Call the Single Source of Truth Endpoint
       const data = await DgetClassAnalytics(course.id);
 
       setAnalytics({
@@ -153,12 +157,58 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
     }
   }, [searchTerm, students]);
 
+  // --- Validation Logic ---
+  const validateForm = () => {
+    const newErrors: Record<string, string> = {};
+
+    if (!formData.user_id.trim()) {
+        newErrors.user_id = 'Student ID is required';
+    }
+
+    if (!formData.full_name.trim()) {
+      newErrors.full_name = 'Name is required';
+    } else if (/\d/.test(formData.full_name)) {
+      newErrors.full_name = 'Name cannot contain numbers';
+    }
+
+    if (!formData.email) {
+      newErrors.email = 'Email is required';
+    } else if (!formData.email.endsWith('@loyolacollege.edu')) {
+      newErrors.email = 'Email must end with @loyolacollege.edu';
+    }
+
+    if (formData.phone && !/^\d{10}$/.test(formData.phone)) {
+      newErrors.phone = 'Phone number must be exactly 10 digits';
+    }
+
+    if (!formData.date_of_birth) {
+      newErrors.date_of_birth = 'Date of birth is required';
+    } else {
+      const selectedDate = new Date(formData.date_of_birth);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      if (selectedDate > today) {
+        newErrors.date_of_birth = 'Date of birth cannot be in the future';
+      }
+    }
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
   // --- Handlers ---
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files?.[0]) {
       const reader = new FileReader();
       reader.onload = () => { setCropImageSrc(reader.result as string); setShowCropModal(true); };
       reader.readAsDataURL(e.target.files[0]);
+    }
+  };
+
+  const handleCsvSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files?.[0]) {
+      setCsvFile(e.target.files[0]);
     }
   };
 
@@ -170,6 +220,9 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
   };
 
   const handleSubmit = async () => {
+    // Check validation first
+    if (!validateForm()) return;
+
     try {
       const data = new FormData();
       data.append('user_id', formData.user_id);
@@ -185,7 +238,7 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
         await createStudent(data);
         setToast({ message: "Student added", type: 'success' });
       } else if (selectedStudent) {
-        await updateStudent(selectedStudent.numeric_id, data);
+        await updateStudent(selectedStudent._id, data);
         setToast({ message: "Student updated", type: 'success' });
       }
       setShowModal(false); fetchData();
@@ -194,7 +247,38 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleBulkSubmit = async () => {
+    if (!csvFile) return;
+    try {
+      const data = new FormData();
+      data.append('file', csvFile);
+      data.append('course_id', course.id);
+      data.append('batch_id', batch.id);
+
+      await bulkUploadStudents(data);
+      
+      setToast({ message: "Bulk upload successful", type: 'success' });
+      setCsvFile(null);
+      if (csvInputRef.current) csvInputRef.current.value = '';
+      setShowModal(false); 
+      fetchData();
+    } catch (e: any) {
+      setToast({ message: e.response?.data?.message || "Error uploading file", type: 'error' });
+    }
+  };
+
+  const downloadCsvTemplate = () => {
+    const headers = "Student ID,Full Name,Email,Phone,Date of Birth (YYYY-MM-DD)\n";
+    const sampleData = "24-UCS-001,John Doe,john@example.com,9876543210,2005-08-15\n";
+    const blob = new Blob([headers + sampleData], { type: 'text/csv' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.setAttribute('href', url);
+    a.setAttribute('download', 'student_upload_template.csv');
+    a.click();
+  };
+
+  const handleDelete = async (id: string) => {
     if(!confirm("Remove student?")) return;
     try { await deleteStudent(id); setToast({ message: "Removed", type: 'success' }); fetchData(); setMobileDetailStudent(null); }
     catch { setToast({ message: "Delete failed", type: 'error' }); }
@@ -209,7 +293,7 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
         s.email, 
         s.phone || 'N/A', 
         `${s.overall_grade}%`, 
-        (s.weak_subjects || []).join(', ')
+        `"${(s.weak_subjects || []).join(', ')}"`
     ]);
     
     const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
@@ -220,9 +304,12 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
   };
 
   const openEdit = (s: Student) => {
-    setModalMode('edit'); setSelectedStudent(s);
+    setModalMode('edit'); 
+    setActiveTab('manual'); 
+    setSelectedStudent(s);
+    setErrors({}); // Clear old errors
     setFormData({ user_id: s.roll_no, full_name: s.name, email: s.email, phone: s.phone, date_of_birth: s.date_of_birth ? new Date(s.date_of_birth).toISOString().split('T')[0] : '' });
-    setImagePreview(getImageUrl(s.profile_image)); setShowModal(true); setMobileDetailStudent(null);
+    setImagePreview(getImageUrl(s.profile_image)??null); setShowModal(true); setMobileDetailStudent(null);
   };
 
   if (loading) return <div className="h-[60vh] flex items-center justify-center"><Loader2 className="w-10 h-10 animate-spin text-[#137ec2]"/></div>;
@@ -244,14 +331,22 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
         </div>
         <div className="flex gap-3">
           <button onClick={handleExport} className="flex items-center gap-2 px-4 py-2.5 border rounded-xl text-gray-700 font-medium hover:bg-gray-50 text-sm"><Download className="w-4 h-4"/> Export</button>
-          <button onClick={() => { setModalMode('add'); setFormData({user_id:'', full_name:'', email:'', phone:'', date_of_birth:''}); setImagePreview(null); setShowModal(true); }} className="flex items-center gap-2 bg-[#002147] text-white px-5 py-2.5 rounded-xl hover:bg-[#003366] text-sm font-medium"><Plus className="w-4 h-4"/> Add Student</button>
+          <button onClick={() => { 
+              setModalMode('add'); 
+              setActiveTab('manual'); 
+              setErrors({}); // Clear errors when opening
+              setFormData({user_id:'', full_name:'', email:'', phone:'', date_of_birth:''}); 
+              setImagePreview(null); 
+              setCsvFile(null); 
+              setShowModal(true); 
+            }} className="flex items-center gap-2 bg-[#002147] text-white px-5 py-2.5 rounded-xl hover:bg-[#003366] text-sm font-medium">
+            <Plus className="w-4 h-4"/> Add Student
+          </button>
         </div>
       </div>
 
       {/* ANALYTICS CARDS */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        
-        {/* Strength */}
         <div className="bg-gradient-to-br from-[#002147] to-[#004e92] rounded-2xl p-6 text-white shadow-lg relative overflow-hidden">
           <div className="absolute top-0 right-0 p-4 opacity-10"><Users className="w-32 h-32" /></div>
           <h3 className="text-blue-200 font-medium text-xs uppercase tracking-wider mb-4">Class Strength</h3>
@@ -259,7 +354,6 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
           <p className="text-blue-200 text-sm mt-1 relative z-10">Enrolled Students</p>
         </div>
 
-        {/* Performance */}
         <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-200">
           <div className="flex items-center gap-2 mb-2"><TrendingUp className="w-5 h-5 text-green-600" /><h3 className="font-bold text-gray-800">Class Performance</h3></div>
           <p className="text-sm text-gray-500 mb-4">Overall class average</p>
@@ -269,7 +363,6 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
           <div className="mt-2 text-xs text-right text-gray-400">{analytics?.class_average || 0}% Avg. Score</div>
         </div>
 
-        {/* Needs Attention */}
         <div onClick={() => { if (lowPerformers.length > 0) setShowAttentionModal(true); }} className={`bg-white rounded-2xl p-6 shadow-sm border border-gray-200 relative overflow-hidden group ${lowPerformers.length > 0 ? 'cursor-pointer hover:border-red-200' : ''}`}>
           <div className="flex items-center gap-2 mb-2"><AlertCircle className={`w-5 h-5 ${lowPerformers.length > 0 ? 'text-red-500' : 'text-amber-500'}`} /><h3 className="font-bold text-gray-800">Needs Attention</h3></div>
           <p className={`text-3xl font-bold ${lowPerformers.length > 0 ? 'text-red-600' : 'text-gray-900'}`}>{lowPerformers.length}</p>
@@ -305,7 +398,7 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
         )}
       </div>
 
-      {/* --- ATTENTION MODAL (Shows Failing Subjects) --- */}
+      {/* --- ATTENTION MODAL --- */}
       {showAttentionModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/60 backdrop-blur-sm p-4 animate-fade-in">
            <div className="bg-white w-full max-w-md rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[80vh]">
@@ -331,7 +424,6 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
                               </div>
                            </div>
                         </div>
-                        {/* Weak Subjects List (From Backend) */}
                         {student.weak_subjects && student.weak_subjects.length > 0 && (
                            <div className="ml-12 mt-1">
                               <p className="text-[10px] font-bold text-gray-400 uppercase mb-1">Lagging In:</p>
@@ -352,23 +444,116 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
         </div>
       )}
 
-      {/* --- ADD/EDIT MODAL (Reused from previous) --- */}
+      {/* --- ADD/EDIT MODAL --- */}
       <Modal isOpen={showModal} onClose={() => setShowModal(false)} title={modalMode === 'add' ? 'Enroll Student' : 'Edit Student'} maxWidth="lg">
         <div className="p-1">
-           <div className="flex justify-center mb-6">
-              <div onClick={() => fileInputRef.current?.click()} className="relative w-24 h-24 rounded-full bg-gray-100 cursor-pointer overflow-hidden border-2 border-dashed border-gray-300 hover:border-[#137ec2]">
-                 {imagePreview ? <img src={imagePreview} className="w-full h-full object-cover"/> : <div className="w-full h-full flex flex-col items-center justify-center text-gray-400"><Camera size={24}/><span className="text-[10px]">UPLOAD</span></div>}
+            
+            {modalMode === 'add' && (
+              <div className="flex border-b mb-6">
+                <button 
+                  className={`flex-1 pb-3 font-semibold text-sm transition-colors ${activeTab === 'manual' ? 'border-b-2 border-[#137ec2] text-[#137ec2]' : 'text-gray-400 hover:text-gray-600'}`} 
+                  onClick={() => setActiveTab('manual')}
+                >
+                  Manual Entry
+                </button>
+                <button 
+                  className={`flex-1 pb-3 font-semibold text-sm transition-colors ${activeTab === 'bulk' ? 'border-b-2 border-[#137ec2] text-[#137ec2]' : 'text-gray-400 hover:text-gray-600'}`} 
+                  onClick={() => setActiveTab('bulk')}
+                >
+                  Bulk Upload (CSV)
+                </button>
               </div>
-              <input type="file" ref={fileInputRef} className="hidden" onChange={handleFileSelect} />
-           </div>
-           <div className="grid grid-cols-2 gap-4">
-              <input className="col-span-2 p-2.5 border rounded-xl text-sm" placeholder="Student ID *" value={formData.user_id} onChange={e=>setFormData({...formData, user_id:e.target.value})} />
-              <input className="col-span-2 p-2.5 border rounded-xl text-sm" placeholder="Full Name *" value={formData.full_name} onChange={e=>setFormData({...formData, full_name:e.target.value})} />
-              <input className="p-2.5 border rounded-xl text-sm" placeholder="Email *" value={formData.email} onChange={e=>setFormData({...formData, email:e.target.value})} />
-              <input className="p-2.5 border rounded-xl text-sm" placeholder="Phone" value={formData.phone} onChange={e=>setFormData({...formData, phone:e.target.value})} />
-              <input type="date" className="col-span-2 p-2.5 border rounded-xl text-sm" value={formData.date_of_birth} onChange={e=>setFormData({...formData, date_of_birth:e.target.value})} />
-           </div>
-           <button onClick={handleSubmit} className="w-full mt-6 py-3 bg-[#002147] text-white rounded-xl font-medium text-sm">Save Student</button>
+            )}
+
+            {/* MANUAL TAB */}
+            {activeTab === 'manual' ? (
+              <div className="animate-fade-in">
+                <div className="flex justify-center mb-6">
+                    <div onClick={() => fileInputRef.current?.click()} className="relative w-24 h-24 rounded-full bg-gray-100 cursor-pointer overflow-hidden border-2 border-dashed border-gray-300 hover:border-[#137ec2]">
+                      {imagePreview ? <img src={imagePreview} className="w-full h-full object-cover"/> : <div className="w-full h-full flex flex-col items-center justify-center text-gray-400"><Camera size={24}/><span className="text-[10px] mt-1">UPLOAD</span></div>}
+                    </div>
+                    <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={handleFileSelect} />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                    <div className="col-span-2">
+                        <input className={`w-full p-3 border rounded-xl text-sm outline-none transition-all ${errors.user_id ? 'border-red-500 focus:border-red-500 bg-red-50/50' : 'focus:border-[#137ec2]'}`} placeholder="Student ID (Roll No) *" value={formData.user_id} onChange={e => { setFormData({...formData, user_id:e.target.value}); if(errors.user_id) setErrors({...errors, user_id: ''}); }} />
+                        {errors.user_id && <p className="text-red-500 text-xs mt-1 ml-1">{errors.user_id}</p>}
+                    </div>
+
+                    <div className="col-span-2">
+                        <input className={`w-full p-3 border rounded-xl text-sm outline-none transition-all ${errors.full_name ? 'border-red-500 focus:border-red-500 bg-red-50/50' : 'focus:border-[#137ec2]'}`} placeholder="Full Name *" value={formData.full_name} onChange={e => { setFormData({...formData, full_name:e.target.value}); if(errors.full_name) setErrors({...errors, full_name: ''}); }} />
+                        {errors.full_name && <p className="text-red-500 text-xs mt-1 ml-1">{errors.full_name}</p>}
+                    </div>
+
+                    <div className="col-span-1">
+                        <input className={`w-full p-3 border rounded-xl text-sm outline-none transition-all ${errors.email ? 'border-red-500 focus:border-red-500 bg-red-50/50' : 'focus:border-[#137ec2]'}`} placeholder="Email *" value={formData.email} onChange={e => { setFormData({...formData, email:e.target.value}); if(errors.email) setErrors({...errors, email: ''}); }} />
+                        {errors.email && <p className="text-red-500 text-xs mt-1 ml-1">{errors.email}</p>}
+                    </div>
+
+                    <div className="col-span-1">
+                        <input className={`w-full p-3 border rounded-xl text-sm outline-none transition-all ${errors.phone ? 'border-red-500 focus:border-red-500 bg-red-50/50' : 'focus:border-[#137ec2]'}`} placeholder="Phone" value={formData.phone} onChange={e => { setFormData({...formData, phone:e.target.value}); if(errors.phone) setErrors({...errors, phone: ''}); }} />
+                        {errors.phone && <p className="text-red-500 text-xs mt-1 ml-1">{errors.phone}</p>}
+                    </div>
+
+                    <div className="col-span-2">
+                        <input type="date" className={`w-full p-3 border rounded-xl text-sm text-gray-600 outline-none transition-all ${errors.date_of_birth ? 'border-red-500 focus:border-red-500 bg-red-50/50' : 'focus:border-[#137ec2]'}`} value={formData.date_of_birth} onChange={e => { setFormData({...formData, date_of_birth:e.target.value}); if(errors.date_of_birth) setErrors({...errors, date_of_birth: ''}); }} />
+                        {errors.date_of_birth && <p className="text-red-500 text-xs mt-1 ml-1">{errors.date_of_birth}</p>}
+                    </div>
+                </div>
+                <button onClick={handleSubmit} className="w-full mt-6 py-3 bg-[#002147] text-white rounded-xl font-medium text-sm hover:bg-[#003366] transition-colors">
+                  {modalMode === 'add' ? 'Save Student' : 'Update Student'}
+                </button>
+              </div>
+            ) : (
+              /* BULK UPLOAD TAB */
+              <div className="animate-fade-in space-y-4">
+                <div 
+                  className="border-2 border-dashed border-gray-300 rounded-2xl p-8 flex flex-col items-center justify-center text-center hover:bg-gray-50 transition-colors cursor-pointer"
+                  onClick={() => csvInputRef.current?.click()}
+                >
+                  <div className="w-12 h-12 bg-blue-50 text-[#137ec2] rounded-full flex items-center justify-center mb-4">
+                    <FileSpreadsheet className="w-6 h-6" />
+                  </div>
+                  <h4 className="font-bold text-gray-800 mb-1">Click to browse file</h4>
+                  <p className="text-xs text-gray-500 max-w-[250px]">Upload a .csv or .xlsx file containing multiple student records.</p>
+                  
+                  <input 
+                    type="file" 
+                    ref={csvInputRef} 
+                    className="hidden" 
+                    accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel" 
+                    onChange={handleCsvSelect} 
+                  />
+                </div>
+
+                {csvFile && (
+                  <div className="flex items-center justify-between p-3 bg-blue-50 border border-blue-100 rounded-xl">
+                    <div className="flex items-center gap-2 overflow-hidden">
+                      <FileSpreadsheet className="w-5 h-5 text-blue-600 shrink-0" />
+                      <span className="text-sm font-medium text-blue-800 truncate">{csvFile.name}</span>
+                    </div>
+                    <button onClick={() => setCsvFile(null)} className="p-1 hover:bg-blue-100 rounded-full text-blue-600 shrink-0">
+                      <X size={16} />
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex justify-between items-center mt-2 px-1">
+                  <span className="text-xs text-gray-500">Need help formatting?</span>
+                  <button onClick={downloadCsvTemplate} className="text-xs font-bold text-[#137ec2] hover:underline flex items-center gap-1">
+                    <Download size={14} /> Download Template
+                  </button>
+                </div>
+
+                <button 
+                  onClick={handleBulkSubmit} 
+                  disabled={!csvFile} 
+                  className="w-full mt-4 py-3 bg-[#002147] text-white rounded-xl font-medium text-sm hover:bg-[#003366] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                >
+                  <Upload size={16} /> Upload Students
+                </button>
+              </div>
+            )}
         </div>
       </Modal>
 
@@ -385,37 +570,114 @@ export default function Students({ batch, course, onBack }: StudentsProps) {
       )}
 
       {/* --- PROFILE DETAIL MODAL --- */}
-      {mobileDetailStudent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/60 backdrop-blur-sm p-4 animate-fade-in">
-          <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden relative">
-            <div className="h-24 bg-gradient-to-r from-[#002147] to-[#003366] relative"><button onClick={() => setMobileDetailStudent(null)} className="absolute top-4 right-4 p-2 bg-white/20 rounded-full text-white"><X size={20}/></button></div>
-            <div className="px-6 pb-6 -mt-12 flex flex-col items-center">
-               <div className="w-24 h-24 rounded-full border-4 border-white shadow-md bg-gray-100 overflow-hidden mb-3">
-                  {mobileDetailStudent.profile_image ? <img src={getImageUrl(mobileDetailStudent.profile_image)!} className="w-full h-full object-cover"/> : <div className="w-full h-full flex items-center justify-center text-3xl font-bold text-gray-400 bg-gray-200">{mobileDetailStudent.name.charAt(0)}</div>}
-               </div>
-               <h2 className="text-xl font-bold text-gray-900 text-center">{mobileDetailStudent.name}</h2>
-               <p className="text-sm text-gray-500 mb-4">{mobileDetailStudent.roll_no}</p>
-               
-               <div className="flex gap-2 mb-6">
-                  <div className={`px-4 py-2 rounded-xl border flex items-center gap-2 ${(mobileDetailStudent.overall_grade || 0) < 30 ? 'bg-red-50 text-red-700 border-red-100' : 'bg-green-50 text-green-700 border-green-100'}`}>
-                     <GraduationCap size={16} /> <span className="font-bold">{mobileDetailStudent.overall_grade}% Overall</span>
-                  </div>
-               </div>
+    {mobileDetailStudent && (
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/60 backdrop-blur-sm p-3 sm:p-4">
+    
+    <div className="bg-white w-full max-w-sm sm:max-w-md rounded-3xl shadow-2xl overflow-hidden relative max-h-[90vh] flex flex-col">
 
-               <div className="w-full space-y-3 mb-6">
-                  <div className="flex items-center gap-3 text-gray-600 bg-gray-50 p-3 rounded-xl"><Mail size={18}/><span className="text-sm truncate">{mobileDetailStudent.email}</span></div>
-                  <div className="flex items-center gap-3 text-gray-600 bg-gray-50 p-3 rounded-xl"><Phone size={18}/><span className="text-sm">{mobileDetailStudent.phone || 'N/A'}</span></div>
-                  <div className="flex items-center gap-3 text-gray-600 bg-gray-50 p-3 rounded-xl"><Calendar size={18}/><span className="text-sm">{mobileDetailStudent.date_of_birth ? new Date(mobileDetailStudent.date_of_birth).toLocaleDateString() : 'N/A'}</span></div>
-               </div>
+      {/* Header */}
+      <div className="h-24 bg-gradient-to-r from-[#002147] to-[#003366] relative flex-shrink-0">
+        <button
+          onClick={() => setMobileDetailStudent(null)}
+          className="absolute top-4 right-4 p-2 bg-white/20 rounded-full text-white hover:bg-white/30 transition"
+        >
+          <X size={20} />
+        </button>
+      </div>
 
-               <div className="flex gap-3 w-full">
-                  <button onClick={() => openEdit(mobileDetailStudent)} className="flex-1 py-3 border rounded-xl font-medium text-gray-700 hover:bg-gray-50 flex justify-center gap-2"><Edit size={16}/> Edit</button>
-                  <button onClick={() => handleDelete(mobileDetailStudent.numeric_id)} className="flex-1 py-3 bg-red-50 text-red-600 rounded-xl font-medium hover:bg-red-100 flex justify-center gap-2"><Trash2 size={16}/> Remove</button>
-               </div>
+      {/* Scrollable Content */}
+      <div className="px-5 sm:px-6 pb-6 -mt-10 overflow-y-auto">
+
+        {/* Profile */}
+        <div className="flex flex-col items-center">
+          <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full border-4 border-white shadow-md bg-gray-100 overflow-hidden z-100 mb-3">
+            {mobileDetailStudent.profile_image ? (
+              <img
+                src={getImageUrl(mobileDetailStudent.profile_image)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-2xl sm:text-3xl font-bold text-gray-400 bg-gray-200">
+                {mobileDetailStudent.name.charAt(0)}
+              </div>
+            )}
+          </div>
+
+          <h2 className="text-lg sm:text-xl font-bold text-gray-900 text-center">
+            {mobileDetailStudent.name}
+          </h2>
+
+          <p className="text-xs sm:text-sm text-gray-500 mb-4">
+            {mobileDetailStudent.roll_no}
+          </p>
+
+          {/* Grade */}
+          <div className="flex gap-2 mb-5">
+            <div
+              className={`px-3 sm:px-4 py-2 rounded-xl border flex items-center gap-2 text-sm ${
+                (mobileDetailStudent.overall_grade || 0) < 30
+                  ? "bg-red-50 text-red-700 border-red-100"
+                  : "bg-green-50 text-green-700 border-green-100"
+              }`}
+            >
+              <GraduationCap size={16} />
+              <span className="font-bold">
+                {mobileDetailStudent.overall_grade}% Overall
+              </span>
             </div>
           </div>
         </div>
-      )}
+
+        {/* Info Section */}
+        <div className="space-y-3 mb-6">
+          <div className="flex items-center gap-3 text-gray-600 bg-gray-50 p-3 rounded-xl">
+            <Mail size={18} />
+            <span className="text-sm truncate">
+              {mobileDetailStudent.email}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 text-gray-600 bg-gray-50 p-3 rounded-xl">
+            <Phone size={18} />
+            <span className="text-sm">
+              {mobileDetailStudent.phone || "N/A"}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 text-gray-600 bg-gray-50 p-3 rounded-xl">
+            <Calendar size={18} />
+            <span className="text-sm">
+              {mobileDetailStudent.date_of_birth
+                ? new Date(
+                    mobileDetailStudent.date_of_birth
+                  ).toLocaleDateString()
+                : "N/A"}
+            </span>
+          </div>
+        </div>
+
+        {/* Buttons */}
+        <div className="flex gap-3">
+          <button
+            onClick={() => openEdit(mobileDetailStudent)}
+            className="flex-1 py-3 border rounded-xl font-medium text-gray-700 hover:bg-gray-50 flex justify-center gap-2 text-sm"
+          >
+            <Edit size={16} />
+            Edit
+          </button>
+
+          <button
+            onClick={() => handleDelete(mobileDetailStudent._id)}
+            className="flex-1 py-3 bg-red-50 text-red-600 rounded-xl font-medium hover:bg-red-100 flex justify-center gap-2 text-sm"
+          >
+            <Trash2 size={16} />
+            Remove
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+)}
 
     </div>
   );
